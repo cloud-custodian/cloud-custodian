@@ -343,6 +343,7 @@ class OrgTest(TestUtils):
             {'name': 'qa', 'account_id': '002244668899', 'tags': ['red'],
              'role': 'arn:aws:iam:{account_id}::/role/foobar'}]})
         run_account = mock.MagicMock(return_value=({}, True))
+        self.patch(org, 'logging', mock.MagicMock())
         self.patch(org, 'run_account', run_account)
         self.change_cwd(run_dir)
         base = ['run', '-c', 'accounts.yml', '-u', 'policies.yml', '--debug',
@@ -375,6 +376,9 @@ class OrgTest(TestUtils):
     def test_cli_run_script_not_regions(self):
         run_dir = self.setup_run_dir()
         run_account_script = mock.MagicMock(return_value=0)
+        # init() configures the root logger (at debug for run-script), keep that
+        # out of the other tests
+        self.patch(org, 'logging', mock.MagicMock())
         self.patch(org, 'run_account_script', run_account_script)
         self.change_cwd(run_dir)
         result = CliRunner().invoke(
@@ -390,6 +394,7 @@ class OrgTest(TestUtils):
     def test_cli_report_not_regions(self):
         run_dir = self.setup_run_dir()
         report_account = mock.MagicMock(return_value=[])
+        self.patch(org, 'logging', mock.MagicMock())
         self.patch(org, 'report_account', report_account)
         self.change_cwd(run_dir)
         result = CliRunner().invoke(
