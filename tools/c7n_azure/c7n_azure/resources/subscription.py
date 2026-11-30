@@ -3,10 +3,9 @@
 
 import logging
 
-from azure.core.exceptions import ResourceNotFoundError
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.mgmt.resource.policy.models import PolicyAssignment
 from azure.mgmt.resource import SubscriptionClient
-from azure.mgmt.storage import StorageManagementClient
 
 from c7n.actions import BaseAction
 from c7n.exceptions import PolicyValidationError
@@ -202,6 +201,14 @@ class SubscriptionDiagnosticSettingsStorageFilter(SubscriptionDiagnosticSettingF
     Matched storage accounts are annotated on the subscription under
     ``c7n:DiagnosticSettingsStorage``.
 
+    The policy identity needs ``Microsoft.Storage/storageAccounts/read`` on each
+    destination storage account, which may be in a different subscription or
+    tenant (e.g. a central logging subscription). Storage accounts that cannot
+    be read due to an authorization error (401/403) are skipped with a warning
+    and their IDs are annotated on the subscription under
+    ``c7n:DiagnosticSettingsStorageErrors``. A skipped storage account means
+    the subscription could not be fully evaluated, not that it is compliant.
+
     :example:
 
     Find subscriptions whose activity logs are exported to a storage account that is
@@ -224,11 +231,13 @@ class SubscriptionDiagnosticSettingsStorageFilter(SubscriptionDiagnosticSettingF
     schema = type_schema('diagnostic-settings-storage', rinherit=ValueFilter.schema)
     schema_alias = False
     annotation_key = 'c7n:DiagnosticSettingsStorage'
+    error_annotation_key = 'c7n:DiagnosticSettingsStorageErrors'
     log = logging.getLogger('custodian.azure.subscription.diagnostic-settings-storage')
 
     def process(self, resources, event=None):
         session = local_session(self.manager.session_factory)
         accounts = {}
+        inaccessible = set()
 
         matched = []
         for resource in resources:
@@ -247,8 +256,24 @@ class SubscriptionDiagnosticSettingsStorageFilter(SubscriptionDiagnosticSettingF
                 if s.get('properties', {}).get('storageAccountId')
             }
             for key, storage_id in storage_ids.items():
-                if key not in accounts:
+                if key in accounts:
+                    continue
+                try:
                     accounts[key] = self._get_storage_account(session, storage_id)
+                except HttpResponseError as e:
+                    if e.status_code not in (401, 403):
+                        raise
+                    self.log.warning(
+                        f"Access denied ({e.status_code}) reading diagnostic settings "
+                        f"storage account {storage_id} in subscription "
+                        f"{ResourceIdParser.get_subscription_id(storage_id)}; ensure the "
+                        "identity has Microsoft.Storage/storageAccounts/read on it")
+                    accounts[key] = None
+                    inaccessible.add(key)
+
+            errors = [storage_ids[key] for key in storage_ids if key in inaccessible]
+            if errors:
+                resource[self.error_annotation_key] = errors
 
             matched_accounts = [
                 accounts[key] for key in storage_ids
@@ -263,8 +288,8 @@ class SubscriptionDiagnosticSettingsStorageFilter(SubscriptionDiagnosticSettingF
     def _get_storage_account(self, session, storage_id):
         # the storage account may live in a different subscription than the one
         # being evaluated, so build a client scoped to the storage account's subscription
-        client = StorageManagementClient(
-            session.get_credentials(),
+        client = session.client(
+            'azure.mgmt.storage.StorageManagementClient',
             subscription_id=ResourceIdParser.get_subscription_id(storage_id)
         )
         try:

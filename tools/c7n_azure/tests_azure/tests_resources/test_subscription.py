@@ -3,7 +3,7 @@
 from unittest.mock import ANY, Mock, call, patch
 
 import pytest
-from azure.core.exceptions import ResourceNotFoundError
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.mgmt.resource import SubscriptionClient
 from c7n.exceptions import PolicyValidationError
 from c7n.utils import local_session
@@ -173,6 +173,24 @@ class SubscriptionDiagnosticSettingsStorageFilterTest(BaseTest):
     def test_storage_cmk_no_match(self):
         assert self._policy('eq').run() == []
 
+    def _subscription(self, storage_id):
+        return {
+            'c7n:diagnostic-settings': [
+                {'properties': {'storageAccountId': storage_id}}
+            ],
+        }
+
+    def _storage_id(self, name, subscription_id=DEFAULT_SUBSCRIPTION_ID):
+        return (
+            f'/subscriptions/{subscription_id}/resourceGroups/rg'
+            f'/providers/Microsoft.Storage/storageAccounts/{name}'
+        )
+
+    def _http_error(self, status_code):
+        error = HttpResponseError('error')
+        error.status_code = status_code
+        return error
+
     def test_no_storage_destination(self):
         f = self._policy('ne').resource_manager.filters[0]
         subscription = {
@@ -180,31 +198,43 @@ class SubscriptionDiagnosticSettingsStorageFilterTest(BaseTest):
                 {'properties': {'workspaceId': 'workspace'}}
             ],
         }
-        with patch(
-            'c7n_azure.resources.subscription.StorageManagementClient'
-        ) as client:
+        with patch('c7n_azure.session.Session.client') as client:
             assert f.process([subscription]) == []
         client.assert_not_called()
 
     def test_storage_not_found(self):
-        storage_id = (
-            f'/subscriptions/{DEFAULT_SUBSCRIPTION_ID}/resourceGroups/rg'
-            '/providers/Microsoft.Storage/storageAccounts/missing'
-        )
         f = self._policy('ne').resource_manager.filters[0]
-        subscription = {
-            'c7n:diagnostic-settings': [
-                {'properties': {'storageAccountId': storage_id}}
-            ],
-        }
-        with patch(
-            'c7n_azure.resources.subscription.StorageManagementClient'
-        ) as client:
+        subscription = self._subscription(self._storage_id('missing'))
+        with patch('c7n_azure.session.Session.client') as client:
             client.return_value.storage_accounts.get_properties.side_effect = \
                 ResourceNotFoundError('not found')
             assert f.process([subscription]) == []
         client.return_value.storage_accounts.get_properties.assert_called_once_with(
             'rg', 'missing')
+        assert 'c7n:DiagnosticSettingsStorageErrors' not in subscription
+
+    def test_storage_access_denied(self):
+        other_subscription_id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        storage_id = self._storage_id('central', other_subscription_id)
+        f = self._policy('ne').resource_manager.filters[0]
+        subscription = self._subscription(storage_id)
+        with patch('c7n_azure.session.Session.client') as client:
+            client.return_value.storage_accounts.get_properties.side_effect = \
+                self._http_error(403)
+            assert f.process([subscription]) == []
+        client.assert_called_once_with(
+            'azure.mgmt.storage.StorageManagementClient',
+            subscription_id=other_subscription_id)
+        assert subscription['c7n:DiagnosticSettingsStorageErrors'] == [storage_id]
+
+    def test_storage_other_error_raises(self):
+        f = self._policy('ne').resource_manager.filters[0]
+        subscription = self._subscription(self._storage_id('broken'))
+        with patch('c7n_azure.session.Session.client') as client:
+            client.return_value.storage_accounts.get_properties.side_effect = \
+                self._http_error(500)
+            with pytest.raises(HttpResponseError):
+                f.process([subscription])
 
 
 class SubscriptionTaggingTest(BaseTest):
