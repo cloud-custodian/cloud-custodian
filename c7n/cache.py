@@ -156,11 +156,16 @@ class SqlKvCache(Cache):
             return pickle.loads(value)  # nosec nosemgrep
 
     def save(self, key, data, timestamp=None):
-        with self.conn as cursor:
-            timestamp = timestamp or datetime.utcnow()
-            cursor.execute(
-                'replace into c7n_cache (key, value, create_date) values (?, ?, ?)',
-                (sqlite3.Binary(encode(key)), sqlite3.Binary(encode(data)), timestamp))
+        timestamp = timestamp or datetime.utcnow()
+        try:
+            with self.conn as cursor:
+                cursor.execute(
+                    'replace into c7n_cache (key, value, create_date) values (?, ?, ?)',
+                    (sqlite3.Binary(encode(key)), sqlite3.Binary(encode(data)), timestamp))
+        except (OverflowError, sqlite3.Error) as e:
+            # A failed cache write should not fail the policy. Very large
+            # resource lists can exceed sqlite's maximum blob size.
+            log.warning("Failed to save resources to the cache: %s", e)
 
     def size(self):
         return os.path.exists(self.cache_path) and os.path.getsize(self.cache_path) or 0

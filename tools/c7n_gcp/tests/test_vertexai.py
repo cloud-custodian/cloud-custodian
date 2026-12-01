@@ -3,6 +3,7 @@
 
 import os
 import json
+import pickle
 import time
 import logging
 from datetime import datetime, timedelta, timezone
@@ -11,10 +12,17 @@ import pytest
 from google.api_core.client_options import ClientOptions
 from googleapiclient.errors import HttpError
 from pytest_terraform import terraform
+from google.auth.credentials import AnonymousCredentials
+from googleapiclient import discovery
+
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.filters.core import FilterValidationError
 from c7n_gcp.client import get_default_project
 from gcp_common import BaseTest
-from c7n_gcp.resources.vertexai import VertexAIEndpoint, VertexAIPublisherModel
+from c7n_gcp.provider import resources
+from c7n_gcp.resources.vertexai import (
+    VertexAIQueryManager, VertexAITypeInfo,
+    VERTEXAI_REGION_DATA_PATH, VertexAIEndpoint, VertexAIPublisherModel)
 
 
 def _make_http_error(
@@ -489,6 +497,130 @@ def test_vertexai_evaluation_run_filtering(test):
     assert not any(r['state'] == 'SUCCEEDED' for r in resources)
 
 
+def test_vertexai_evaluation_run_augment_completion_time(test):
+    """GET augment fires only when completionTime appears in filters."""
+    test.session_factory = test.replay_flight_data('vertexai-evaluation-run-filtering')
+
+    policy = test.load_policy(
+        {'name': 'vertexai-evaluation-runs-completion-time',
+         'resource': 'gcp.vertex-ai-evaluation-run',
+         'query': [{'location': 'us-central1'}],
+         'filters': [
+             {'type': 'value',
+              'key': 'completionTime',
+              'value_type': 'age',
+              'op': 'greater-than',
+              'value': 0}
+         ]},
+        session_factory=test.session_factory)
+
+    resources = policy.run()
+
+    assert len(resources) >= 1
+    assert all(r.get('completionTime') for r in resources), (
+        'Expected completionTime to be populated via GET augment')
+
+
+def test_vertexai_evaluation_run_no_augment_without_completion_time_filter(test):
+    """No GET augment when completionTime is absent from filters."""
+    test.session_factory = test.replay_flight_data('vertexai-evaluation-run-filtering')
+
+    policy = test.load_policy(
+        {'name': 'vertexai-evaluation-runs-no-augment',
+         'resource': 'gcp.vertex-ai-evaluation-run',
+         'query': [{'location': 'us-central1'}],
+         'filters': [
+             {'type': 'value', 'key': 'state', 'value': 'FAILED'}
+         ]},
+        session_factory=test.session_factory)
+
+    assert not policy.resource_manager._needs_completion_time()
+    resources = policy.run()
+    assert resources
+    assert all('completionTime' not in r for r in resources)
+
+
+def test_vertexai_evaluation_run_needs_completion_time_matching():
+    """Only filter keys count: literal values are ignored, JMESPath keys match."""
+    from c7n_gcp.utils import filter_tree_has_key
+
+    literal = [{'type': 'value', 'key': 'state',
+                'value': [{'key': 'completionTime'}]}]
+    assert not filter_tree_has_key(literal, 'completionTime')
+    assert not filter_tree_has_key([{'type': 'value', 'key': 'completionTimeX'}],
+                                   'completionTime')
+    assert not filter_tree_has_key(
+        [{'type': 'value', 'key': "foo == 'completionTime'", 'value': True}],
+        'completionTime')
+    assert not filter_tree_has_key(
+        [{'type': 'value', 'key': 'labels.name[0:3]', 'value': 'x'}],
+        'completionTime')
+    assert filter_tree_has_key(
+        [{'not': [{'type': 'value', 'key': 'length(completionTime)', 'value': 1}]}],
+        'completionTime')
+
+
+def test_vertexai_evaluation_run_needs_completion_time_deeply_nested(test):
+    """_needs_completion_time() must find completionTime at any nesting depth.
+
+    The current two-level walk misses or > and > completionTime; this test
+    proves a recursive traversal is required.
+    """
+    policy = test.load_policy(
+        {'name': 'vertexai-evaluation-run-deep-filter',
+         'resource': 'gcp.vertex-ai-evaluation-run',
+         'query': [{'location': 'us-central1'}],
+         'filters': [
+             {'or': [
+                 {'and': [
+                     {'type': 'value',
+                      'key': 'completionTime',
+                      'op': 'greater-than',
+                      'value': 30}
+                 ]}
+             ]}
+         ]})
+    assert policy.resource_manager._needs_completion_time(), (
+        '_needs_completion_time() did not find completionTime nested '
+        'inside or > and')
+
+
+def test_vertexai_evaluation_run_cache_key_differs_by_augment_need(test):
+    """Policies that need completionTime augment must get a distinct cache key.
+
+    Without this, a policy that runs first and caches unaugmented resources
+    will poison the cache for a later policy that requires completionTime.
+    """
+    query = [{'location': 'us-central1'}]
+
+    augment_policy = test.load_policy(
+        {'name': 'vertexai-evaluation-run-cache-augment',
+         'resource': 'gcp.vertex-ai-evaluation-run',
+         'query': query,
+         'filters': [
+             {'type': 'value',
+              'key': 'completionTime',
+              'op': 'greater-than',
+              'value': 0}
+         ]})
+
+    no_augment_policy = test.load_policy(
+        {'name': 'vertexai-evaluation-run-cache-no-augment',
+         'resource': 'gcp.vertex-ai-evaluation-run',
+         'query': query,
+         'filters': [
+             {'type': 'value', 'key': 'state', 'value': 'FAILED'}
+         ]})
+
+    q = {'filter': query}
+    augment_key = augment_policy.resource_manager.get_cache_key(q)
+    no_augment_key = no_augment_policy.resource_manager.get_cache_key(q)
+
+    assert augment_key != no_augment_key, (
+        'Cache key collision: both policies map to the same key, so the '
+        'first run can poison the cache for the second')
+
+
 @terraform('vertexai_dataset', scope='module')
 def test_vertexai_dataset_multi_location(test, vertexai_dataset):
     """Test querying Vertex AI Datasets across multiple locations."""
@@ -731,18 +863,26 @@ def test_vertexai_endpoint_metric_resource_name():
     )
 
 
-def _generate_publisher_model_traffic(project_id, location, model, calls=5):
-    """Send generateContent calls to a Model Garden model.
+def _authorized_session():
+    """Return a requests session signed with the default Google credentials.
 
-    Only runs during recording, since Cloud Monitoring's token_count
-    metric has no data until the model gets requests.
+    Only the recording helpers below use it; replay never calls Google.
     """
     import google.auth
     from google.auth.transport.requests import AuthorizedSession
 
     credentials, _ = google.auth.default(
         scopes=['https://www.googleapis.com/auth/cloud-platform'])
-    session = AuthorizedSession(credentials)
+    return AuthorizedSession(credentials)
+
+
+def _generate_publisher_model_traffic(project_id, location, model, calls=5):
+    """Send generateContent calls to a Model Garden model.
+
+    Only runs during recording, since Cloud Monitoring's token_count
+    metric has no data until the model gets requests.
+    """
+    session = _authorized_session()
     url = (
         f'https://{location}-aiplatform.googleapis.com/v1/projects/'
         f'{project_id}/locations/{location}/publishers/google/models/'
@@ -754,46 +894,56 @@ def _generate_publisher_model_traffic(project_id, location, model, calls=5):
         resp.raise_for_status()
 
 
-def _wait_for_publisher_model_metric(
-        project_id, metric_type, model, timeout=600, interval=30):
-    """Poll Cloud Monitoring until ``metric_type`` has a data point for
-    ``model``. Avoids guessing a fixed propagation delay.
+def _wait_for_metric(
+        project_id, metric_filter, min_total=None, since=None, timeout=600, interval=30):
+    """Poll Cloud Monitoring until ``metric_filter`` matches a time series.
+    Avoids guessing a fixed propagation delay.
+
+    With ``min_total``, keeps polling until the points add up to at least
+    that many, so a recording doesn't capture a partial count. Pass
+    ``since`` as the time the traffic was sent, so points left over from
+    an earlier recording on the same resource don't count toward it.
 
     Keeps polling through throttling, server errors, and network errors,
     so one transient failure doesn't discard the recording.
     """
-    import google.auth
     import requests
-    from google.auth.transport.requests import AuthorizedSession
 
-    credentials, _ = google.auth.default(
-        scopes=['https://www.googleapis.com/auth/cloud-platform'])
-    session = AuthorizedSession(credentials)
+    session = _authorized_session()
     url = f'https://monitoring.googleapis.com/v3/projects/{project_id}/timeSeries'
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-    params = {
-        'filter': (
-            f'metric.type = "{metric_type}" AND '
-            f'resource.labels.model_user_id = "{model}"'
-        ),
-        'interval.startTime': (now - timedelta(hours=6)).isoformat(),
-        'interval.endTime': now.isoformat(),
-        'view': 'FULL',
-    }
     deadline = time.time() + timeout
+    total = 0
     while True:
+        # Move the window forward each poll. A fixed end time never
+        # covers points stamped after polling started.
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        start = since or now - timedelta(hours=6)
+        params = {
+            'filter': metric_filter,
+            'interval.startTime': start.isoformat(),
+            'interval.endTime': now.isoformat(),
+            'view': 'FULL',
+        }
         try:
             resp = session.get(url, params=params, timeout=30)
         except (requests.ConnectionError, requests.Timeout):
             resp = None
         if resp is not None and resp.status_code != 429 and resp.status_code < 500:
             resp.raise_for_status()
-            if resp.json().get('timeSeries'):
+            series = resp.json().get('timeSeries', [])
+            total = sum(
+                int(point['value'].get('int64Value', 0))
+                for one in series for point in one['points'])
+            if series and (min_total is None or total >= min_total):
                 return
         if time.time() >= deadline:
+            if min_total is None:
+                raise TimeoutError(
+                    f'No time series matched {metric_filter} '
+                    f'within {timeout}s of polling')
             raise TimeoutError(
-                f'{metric_type} did not appear for {model} '
-                f'within {timeout}s of polling')
+                f'{metric_filter} totalled {total}, expected at least '
+                f'{min_total}, within {timeout}s of polling')
         time.sleep(interval)
 
 
@@ -803,7 +953,7 @@ def test_vertexai_publisher_model_metrics(test):
     Recording this test sends Gemini calls, then polls Cloud Monitoring
     until ``token_count`` shows up for the model, instead of a fixed
     sleep. See ``_generate_publisher_model_traffic`` and
-    ``_wait_for_publisher_model_metric`` above.
+    ``_wait_for_metric`` above.
     """
     project_id = get_default_project()
     location = 'us-central1'
@@ -815,7 +965,10 @@ def test_vertexai_publisher_model_metrics(test):
 
     if test.recording:
         _generate_publisher_model_traffic(project_id, location, model)
-        _wait_for_publisher_model_metric(project_id, metric_type, model)
+        _wait_for_metric(
+            project_id,
+            f'metric.type = "{metric_type}" AND '
+            f'resource.labels.model_user_id = "{model}"')
 
     policy = test.load_policy(
         {
@@ -932,6 +1085,105 @@ def test_vertexai_endpoint_metrics(test, vertexai_endpoint_metrics):
     assert metric_name in resources[0]["c7n.metrics"]
     assert resources[0]["c7n.metrics"][metric_name] is not None
     assert resources[0]["c7n.metrics"][metric_name]["points"]
+
+
+def test_vertexai_endpoint_tuned_model_tokens_metric_unreduced(test):
+    """
+    tuned_model/online_serving/tokens carries a type label, so one endpoint
+    returns an input series and an output series. Absent group-by-fields and a
+    reducer to collapse them, the filter holds two values with no basis for
+    choosing between them, and refuses the query. Running this test in record
+    mode is involved. See the readme in
+    tests/terraform/vertexai_tuned_model_metrics/.
+    """
+    project_id = get_default_project()
+    location = "us-central1"
+    metric_type = "aiplatform.googleapis.com/tuned_model/online_serving/tokens"
+    # Matches the tunedModelDisplayName passed to tuningJobs.create in
+    # run_tuning.py when this fixture was recorded.
+    endpoint_display_name = "c7n-11097-distribution-metric-test"
+
+    session_factory = test.replay_flight_data(
+        "vertexai_endpoint_tuned_model_tokens_metric", project_id=project_id
+    )
+
+    policy = test.load_policy(
+        {
+            "name": "vertexai-endpoint-tuned-model-tokens",
+            "resource": "gcp.vertex-ai-endpoint",
+            "query": [{"location": location}],
+            "filters": [
+                {"type": "value", "key": "displayName", "value": endpoint_display_name},
+                {
+                    "type": "metrics",
+                    "name": metric_type,
+                    "aligner": "ALIGN_SUM",
+                    "days": 1,
+                    "op": "greater-than",
+                    "value": 0,
+                },
+            ],
+        },
+        session_factory=session_factory,
+    )
+
+    with pytest.raises(PolicyExecutionError) as excinfo:
+        policy.run()
+
+    assert "returned multiple timeSeries" in str(excinfo.value)
+
+
+def test_vertexai_endpoint_tuned_model_tokens_metric(test):
+    """
+    Regression test for GCPMetricsFilter failing on DISTRIBUTION-typed
+    metrics (issue #11097). group-by-fields and REDUCE_SUM collapse the
+    metric's input and output series server-side, so the filter receives one
+    series per endpoint and reduces its distribution to a scalar. Running this
+    test in record mode is involved. See the readme in
+    tests/terraform/vertexai_tuned_model_metrics/.
+    """
+    project_id = get_default_project()
+    location = "us-central1"
+    metric_type = "aiplatform.googleapis.com/tuned_model/online_serving/tokens"
+    # Matches the tunedModelDisplayName passed to tuningJobs.create in
+    # run_tuning.py when this fixture was recorded.
+    endpoint_display_name = "c7n-11097-distribution-metric-test"
+
+    session_factory = test.replay_flight_data(
+        "vertexai_endpoint_tuned_model_tokens_metric_reduced", project_id=project_id
+    )
+
+    policy = test.load_policy(
+        {
+            "name": "vertexai-endpoint-tuned-model-tokens",
+            "resource": "gcp.vertex-ai-endpoint",
+            "query": [{"location": location}],
+            "filters": [
+                {"type": "value", "key": "displayName", "value": endpoint_display_name},
+                {
+                    "type": "metrics",
+                    "name": metric_type,
+                    "aligner": "ALIGN_SUM",
+                    "reducer": "REDUCE_SUM",
+                    "group-by-fields": ["resource.labels.endpoint_id"],
+                    "days": 1,
+                    "op": "greater-than",
+                    "value": 0,
+                },
+            ],
+        },
+        session_factory=session_factory,
+    )
+
+    resources = policy.run()
+
+    assert len(resources) == 1
+    metric_name = f"{metric_type}.ALIGN_SUM.REDUCE_SUM"
+    series = resources[0]["c7n.metrics"][metric_name]
+    distribution = series["points"][0]["value"]["distributionValue"]
+    # Matching on greater-than 0 means count * mean cleared the threshold, so
+    # the filter reduced the distribution rather than choking on the dict.
+    assert int(distribution["count"]) * float(distribution["mean"]) > 0
 
 
 def test_vertexai_endpoint_filtering(test,):
@@ -2100,6 +2352,157 @@ def test_vertexai_endpoint_get_resource(test, vertexai_endpoint_get_resource):
     assert resource['displayName'] == display_name
 
 
+def _query_index_endpoint(endpoint, deployed_index_id, calls=5):
+    """Send findNeighbors calls to a public index endpoint.
+
+    Only runs during recording, since ``query/request_count`` has no data
+    until the endpoint gets queries.
+    """
+    session = _authorized_session()
+    url = f'https://{endpoint["public_endpoint_domain_name"]}/v1/{endpoint["id"]}:findNeighbors'
+    body = {
+        'deployedIndexId': deployed_index_id,
+        # Two values, matching the index's dimensions in main.tf.
+        'queries': [{'datapoint': {'featureVector': [0.1, 0.2]}, 'neighborCount': 1}],
+    }
+    for _ in range(calls):
+        resp = session.post(url, json=body, timeout=30)
+        resp.raise_for_status()
+
+
+@terraform('vertexai_index_endpoint', scope='session')
+def test_vertexai_index_endpoint_query(test, vertexai_index_endpoint):
+    suffix = vertexai_index_endpoint.resources['random_id']['suffix']['hex']
+    session_factory = test.replay_flight_data('vertexai_index_endpoint_query')
+    policy = test.load_policy(
+        {
+            'name': 'vertexai-index-endpoint-query',
+            'resource': 'gcp.vertex-ai-index-endpoint',
+            'query': [{'location': 'us-central1'}],
+            'filters': [
+                {'type': 'value', 'key': 'displayName', 'op': 'regex',
+                 'value': f'c7n-test-.*-{suffix}'},
+            ],
+        },
+        session_factory=session_factory,
+    )
+
+    resources = policy.run()
+
+    tf_endpoints = vertexai_index_endpoint.resources['google_vertex_ai_index_endpoint']
+    tf_deployed = vertexai_index_endpoint.resources[
+        'google_vertex_ai_index_endpoint_deployed_index']
+    deployed = {
+        r['name'].split('/')[-1]: [d['id'] for d in r.get('deployedIndexes', [])]
+        for r in resources
+    }
+    assert deployed == {
+        tf_endpoints['busy']['name']: [tf_deployed['busy']['deployed_index_id']],
+        tf_endpoints['idle']['name']: [tf_deployed['idle']['deployed_index_id']],
+        tf_endpoints['empty']['name']: [],
+    }
+    assert sorted(policy.resource_manager.get_urns(resources)) == sorted(
+        f'gcp:aiplatform:us-central1:{e["project"]}:index-endpoint/{e["name"]}'
+        for e in tf_endpoints.values())
+
+
+@terraform('vertexai_index_endpoint', scope='session')
+def test_vertexai_index_endpoint_get_resource(test, vertexai_index_endpoint):
+    endpoint = vertexai_index_endpoint.resources['google_vertex_ai_index_endpoint']['busy']
+    session_factory = test.replay_flight_data('vertexai_index_endpoint_get_resource')
+    policy = test.load_policy(
+        {'name': 'vertexai-index-endpoint-get', 'resource': 'gcp.vertex-ai-index-endpoint'},
+        session_factory=session_factory)
+
+    resource = policy.resource_manager.get_resource({'resourceName': endpoint['id']})
+
+    # The API names resources by project number, Terraform by project id.
+    assert resource['name'].endswith(f'/indexEndpoints/{endpoint["name"]}')
+    assert resource['displayName'] == endpoint['display_name']
+
+
+@terraform('vertexai_index_endpoint', scope='session')
+def test_vertexai_index_endpoint_metrics(test, vertexai_index_endpoint):
+    """Select the endpoint that is deployed but never queried.
+
+    Recording this test queries the busy endpoint, then polls Cloud
+    Monitoring until ``request_count`` shows up for it.
+    """
+    resources = vertexai_index_endpoint.resources
+    suffix = resources['random_id']['suffix']['hex']
+    busy = resources['google_vertex_ai_index_endpoint']['busy']
+    idle = resources['google_vertex_ai_index_endpoint']['idle']
+    metric_type = 'aiplatform.googleapis.com/matching_engine/query/request_count'
+    queries = 5
+    session_factory = test.replay_flight_data('vertexai_index_endpoint_metrics')
+
+    if test.recording:
+        sent_at = datetime.now(timezone.utc).replace(microsecond=0)
+        _query_index_endpoint(
+            busy,
+            resources['google_vertex_ai_index_endpoint_deployed_index']['busy'][
+                'deployed_index_id'],
+            calls=queries)
+        _wait_for_metric(
+            busy['project'],
+            f'metric.type = "{metric_type}" AND '
+            f'resource.labels.index_endpoint_id = "{busy["name"]}"',
+            min_total=queries,
+            since=sent_at)
+
+    policy = test.load_policy(
+        {
+            'name': 'vertexai-index-endpoint-metrics',
+            'resource': 'gcp.vertex-ai-index-endpoint',
+            'query': [{'location': 'us-central1'}],
+            'filters': [
+                {'type': 'value', 'key': 'displayName', 'op': 'regex',
+                 'value': f'c7n-test-.*-{suffix}'},
+                {'type': 'value', 'key': 'deployedIndexes', 'value': 'not-null'},
+                {
+                    'type': 'metrics',
+                    'name': metric_type,
+                    'aligner': 'ALIGN_SUM',
+                    'reducer': 'REDUCE_SUM',
+                    'group-by-fields': ['resource.labels.index_endpoint_id'],
+                    'days': 1,
+                    'op': 'lte',
+                    'value': 0,
+                    'missing-value': 0,
+                },
+            ],
+        },
+        session_factory=session_factory,
+    )
+
+    matched = policy.run()
+
+    assert [r['name'].split('/')[-1] for r in matched] == [idle['name']]
+    # The busy endpoint is filtered out, so read its count off the filter.
+    busy_series = policy.resource_manager.filters[-1].resource_metric_dict[busy['name']]
+    assert busy_series['points'][0]['value']['int64Value'] == str(queries)
+
+
+def test_vertexai_index_endpoint_metrics_invalid_metric_key(test):
+    with pytest.raises(
+        FilterValidationError,
+        match="metric-key 'metric.labels.deployed_index_id' not supported",
+    ):
+        test.load_policy({
+            'name': 'vertexai-index-endpoint-invalid-metric-key',
+            'resource': 'gcp.vertex-ai-index-endpoint',
+            'filters': [
+                {
+                    'type': 'metrics',
+                    'name': 'aiplatform.googleapis.com/matching_engine/query/request_count',
+                    'metric-key': 'metric.labels.deployed_index_id',
+                    'op': 'greater-than',
+                    'value': 0,
+                },
+            ],
+        }, validate=True)
+
+
 # Custom Job Tests
 
 @pytest.fixture
@@ -2733,3 +3136,365 @@ def test_vertexai_metadata_store_artifact_filtering(test, vertexai_metadata_stor
     resources = policy.run()
     assert len(resources) == 1
     assert resources[0]['displayName'] == 'c7n-test-artifact-unlabeled'
+
+# The query block reaches the API as request parameters, and flight data
+# cannot see that. recorder.py keys a fixture on method, host and path, with
+# the query string dropped, and stores only the response, so a replay test
+# passes whether or not a parameter was sent. These capture the call instead.
+
+
+class _StubClient:
+
+    def __init__(self, calls, component=None, pages=None):
+        self.calls = calls
+        self.component = component
+        self.pages = pages or [{}]
+
+    def execute_paged_query(self, verb, params):
+        self.calls.append((self.component, verb, dict(params)))
+        yield from self.pages
+
+
+def _capture_calls(test, policy_data, pages_for=None):
+    """Run a policy against stub clients and return the calls it made.
+
+    Goes through resources() rather than _fetch_resources, so the real
+    location manager runs and the cache key and region fan-out are live.
+    """
+    calls = []
+    policy = test.load_policy(policy_data)
+
+    def client(session, location, component):
+        return _StubClient(calls, component, pages_for and pages_for(component))
+
+    with patch('c7n_gcp.resources.vertexai.local_session') as session:
+        session.return_value.get_default_project.return_value = 'test-project'
+        with patch.object(
+                policy.resource_manager, 'get_location_client', side_effect=client):
+            policy.resource_manager.resources()
+    return calls
+
+
+def test_vertexai_query_params_reach_the_api(test):
+    """Every key but location is a request parameter for the list call."""
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-custom-job-params',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [
+             {'location': 'us-central1'},
+             {'filter': 'state="JOB_STATE_FAILED"'}]})
+
+    assert len(calls) == 1
+    _, verb, params = calls[0]
+    assert verb == 'list'
+    assert params['filter'] == 'state="JOB_STATE_FAILED"'
+    assert params['parent'].endswith('/locations/us-central1')
+    assert set(params) == {'filter', 'parent'}
+
+
+def test_vertexai_query_without_params_sends_only_parent(test):
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-custom-job-no-params',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [{'location': 'us-central1'}]})
+
+    assert len(calls) == 1
+    assert set(calls[0][2]) == {'parent'}
+
+
+def test_vertexai_query_params_reach_every_location(test):
+    """A multi-region enumerator has to carry the query into each region,
+    otherwise the unfiltered ones quietly return everything.
+    """
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-custom-job-every-location',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [
+             {'location': 'us-central1'},
+             {'location': 'us-east1'},
+             {'filter': 'state="JOB_STATE_FAILED"'}]})
+
+    assert len(calls) == 2
+    assert all(p['filter'] == 'state="JOB_STATE_FAILED"' for _, _, p in calls)
+    assert {p['parent'].rsplit('/', 1)[-1] for _, _, p in calls} == {
+        'us-central1', 'us-east1'}
+
+
+def test_vertexai_filter_only_query_reaches_all_regions(test):
+    """A query naming no location still enumerates every region, and each
+    one carries the filter.
+    """
+    with open(VERTEXAI_REGION_DATA_PATH) as fh:
+        region_count = len(json.load(fh))
+
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-custom-job-filter-only',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [{'filter': 'state="JOB_STATE_FAILED"'}]})
+
+    assert len(calls) == region_count
+    assert all(p['filter'] == 'state="JOB_STATE_FAILED"' for _, _, p in calls)
+
+
+def test_vertexai_artifact_query_params_reach_the_artifact_call(test):
+    """Artifacts enumerate through their own fetch, and metadataStores.list
+    accepts none of these parameters.
+    """
+    # two stores, so forwarding the filter to only the first one fails here
+    stores_page = [{'metadataStores': [
+        {'name': 'projects/p/locations/us-central1/metadataStores/default'},
+        {'name': 'projects/p/locations/us-central1/metadataStores/second'}]}]
+
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-artifact-filter',
+         'resource': 'gcp.vertex-ai-metadata-store-artifact',
+         'query': [
+             {'location': 'us-central1'},
+             {'filter': 'display_name="keep"'}]},
+        pages_for=lambda component: (
+            stores_page if component.endswith('metadataStores') else [{}]))
+
+    stores = [p for c, _, p in calls if c.endswith('metadataStores')]
+    artifacts = [p for c, _, p in calls if c.endswith('artifacts')]
+
+    assert len(stores) == 1
+    assert set(stores[0]) == {'parent'}
+
+    assert len(artifacts) == 2
+    assert [a['filter'] for a in artifacts] == ['display_name="keep"'] * 2
+    assert sorted(a['parent'] for a in artifacts) == [
+        'projects/p/locations/us-central1/metadataStores/default',
+        'projects/p/locations/us-central1/metadataStores/second']
+
+
+def test_vertexai_query_cache_key_varies(test):
+    """get_cache_key carries no policy name and no region, so whatever the
+    query resolves to is the only thing separating two policies.
+    """
+
+    # c7n/cache.py keys on pickle bytes, not dict equality
+    def cache_key(query, **config):
+        policy = test.load_policy(
+            {'name': 'vertexai-custom-job-cache-key',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': query},
+            config=config or None)
+        manager = policy.resource_manager
+        return pickle.dumps(manager.get_cache_key(manager.get_resource_query()))
+
+    central = [{'location': 'us-central1'}]
+    east = [{'location': 'us-east1'}]
+    failed = 'state="JOB_STATE_FAILED"'
+    running = 'state="JOB_STATE_RUNNING"'
+
+    assert cache_key(central) == cache_key(central)
+    assert cache_key(central) != cache_key(east)
+    assert cache_key(central) != cache_key(central + [{'filter': failed}])
+
+    # the filter VALUE has to reach the key, not just its presence
+    assert (cache_key(central + [{'filter': failed}])
+            != cache_key(central + [{'filter': running}]))
+
+    # and so does a region that came from -r rather than from the query
+    only_filter = [{'filter': failed}]
+    assert (cache_key(only_filter, regions=['us-central1'])
+            != cache_key(only_filter, regions=['us-east1']))
+
+
+@pytest.mark.parametrize('query,expected', [
+    ([{'filter': None}], 'non-empty string'),
+    ([{'filter': ''}], 'non-empty string'),
+    ([{'filter': '   '}], 'non-empty string'),
+    ([{'filter': {'state': 'x'}}], 'non-empty string'),
+    ([{'filter': ['a', 'b']}], 'non-empty string'),
+    ([{'location': 'us-central-1'}], 'not a Vertex AI region'),
+    ([{'location': 'US-CENTRAL1'}], 'not a Vertex AI region'),
+    ([{'location': None}], 'non-empty string'),
+    ([{'location': ['us-central1']}], 'non-empty string'),
+])
+def test_vertexai_query_rejects_bad_value(test, query, expected):
+    """See _validate_query_value, an empty filter is the dangerous one."""
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-bad-value',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': query})
+    assert expected in str(caught.value)
+
+
+def test_vertexai_query_accepts_good_values(test):
+    policy = test.load_policy(
+        {'name': 'vertexai-custom-job-good-values',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [
+             {'location': 'us-central1'},
+             {'filter': 'create_time>"2026-11-01T00:00:00Z"'}]})
+
+    assert policy.resource_manager.get_resource_query() == {
+        'filter': 'create_time>"2026-11-01T00:00:00Z"'}
+
+
+@pytest.mark.parametrize('param,value', [
+    ('pageSize', 50),
+    ('readMask', 'displayName'),
+    ('parent', 'projects/p/locations/us-central1'),
+    ('pageToken', 'abc'),
+    ('orderBy', 'create_time desc'),
+    ('gdcZone', 'us-central1-a'),
+    ('locations', 'us-central1'),   # the typo that silently widened to all
+])
+def test_vertexai_query_rejects_keys_outside_the_allowlist(test, param, value):
+    """The list method takes most of these and a policy still may not.
+
+    parent and pageToken belong to c7n, the rest cannot narrow a result set
+    or would drop fields the actions need, and a near miss like locations
+    used to widen one region into every region.
+    """
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-endpoint-unexposed-param',
+             'resource': 'gcp.vertex-ai-endpoint',
+             'query': [{param: value}]})
+    assert f"got ['{param}']" in str(caught.value)
+
+
+@pytest.mark.parametrize('query', ['us-central1', ['us-central1'], [None]])
+def test_vertexai_query_rejects_non_object_entries(test, query):
+    """set() over a string names every character, so guard the shape first.
+
+    The core schema catches this before validate under the cli, but a policy
+    built in process does not go through it.
+    """
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-bad-shape',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': query},
+            validate=False)
+    assert 'objects' in str(caught.value)
+
+
+def test_vertexai_query_rejects_mixed_location_entry(test):
+    """A filter beside a location reads as scoping that one region.
+
+    It is not. get_resource_query flattens every entry into one dict, so the
+    filter goes to all of them. Reject the shape rather than honour a
+    reading the API cannot support.
+    """
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-mixed-entry',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': [
+                 {'location': 'us-central1', 'filter': 'state="JOB_STATE_FAILED"'},
+                 {'location': 'us-east1'}]})
+    assert 'mixes location' in str(caught.value)
+
+
+def test_vertexai_query_rejects_repeated_param(test):
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-two-filters',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': [
+                 {'filter': 'state="JOB_STATE_FAILED"'},
+                 {'filter': 'display_name="x"'}]})
+    assert 'more than once' in str(caught.value)
+
+
+def test_vertexai_query_param_rejected_in_event_mode(test):
+    """get_resource serves event modes and never sees the query, so a
+    filter there would silently apply in pull mode only.
+    """
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-event-filter',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'mode': {
+                 'type': 'gcp-audit',
+                 'methods': [
+                     'google.cloud.aiplatform.v1.JobService.CreateCustomJob']},
+             'query': [{'filter': 'state="JOB_STATE_FAILED"'}]})
+    assert 'gcp-audit' in str(caught.value)
+
+
+def test_vertexai_location_only_query_allowed_in_event_mode(test):
+    """location is c7n's own key, not a request parameter, so it stays legal."""
+    policy = test.load_policy(
+        {'name': 'vertexai-custom-job-event-location',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'mode': {
+             'type': 'gcp-audit',
+             'methods': ['google.cloud.aiplatform.v1.JobService.CreateCustomJob']},
+         'query': [{'location': 'us-central1'}]})
+
+    assert policy.resource_manager.get_resource_query() is None
+
+
+def test_vertexai_query_param_allowed_in_periodic_mode(test):
+    """gcp-periodic runs PullMode, so the query does reach the list call."""
+    policy = test.load_policy(
+        {'name': 'vertexai-custom-job-periodic-filter',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'mode': {
+             'type': 'gcp-periodic',
+             'schedule': '0 * * * *',
+             'service-account': 'c7n@cloud-custodian.iam.gserviceaccount.com'},
+         'query': [{'filter': 'state="JOB_STATE_FAILED"'}]})
+
+    assert policy.resource_manager.get_resource_query() == {
+        'filter': 'state="JOB_STATE_FAILED"'}
+
+
+def test_vertexai_query_params_match_the_api():
+    """Every declared query param has to be one the client will accept.
+
+    The stub clients above accept any keyword, so nothing else catches a
+    resource declaring a parameter its list method does not take. That would
+    surface as a TypeError from googleapiclient part way through a real run.
+    A wrong value type raises ValueError, which still proves the name is good.
+    """
+    service = discovery.build(
+        'aiplatform', 'v1', static_discovery=True,
+        credentials=AnonymousCredentials(), cache_discovery=False)
+
+    assert not set(VertexAITypeInfo.query_params) & {'parent', 'pageToken'}, (
+        'the shared floor lets a policy set a parameter c7n owns')
+
+    checked = 0
+    for name, klass in sorted(resources.items()):
+        if not (isinstance(klass, type)
+                and issubclass(klass, VertexAIQueryManager)):
+            continue
+        checked += 1
+
+        segments = klass.resource_type.component.split('.')
+        component = service
+        for segment in segments:
+            component = getattr(component, segment)()
+
+        # each nesting level adds a segment to the parent, and the generated
+        # method checks it against a pattern before it checks anything else
+        parent = '/'.join(f'{segment}/x' for segment in segments[:-1])
+
+        declared = set(klass.resource_type.query_params)
+        assert not declared & {'parent', 'pageToken'}, (
+            f'gcp.{name} lets a policy set a parameter c7n owns')
+
+        for param in declared:
+            try:
+                component.list(parent=parent, **{param: 1})
+            except TypeError as error:
+                raise AssertionError(
+                    f'gcp.{name} declares {param!r}, which '
+                    f'{klass.resource_type.component}.list rejects') from error
+            except ValueError:
+                pass
+
+    # an empty registry would walk the loop zero times and pass
+    assert checked, 'no Vertex AI query managers were checked'
