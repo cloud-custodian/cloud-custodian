@@ -18,6 +18,31 @@ class ProviderTest(BaseTest):
         self.assertEqual([r.type for r in rtypes], ['ec2', 'app-elb'])
         self.assertEqual(missing, ['aws.foobar'])
 
+    def test_import_resource_classes_missing_module_all_types(self):
+        resource_map = {
+            "x.alpha": "nope_missing_module.Alpha",
+            "x.beta": "nope_missing_module.Beta",
+        }
+        with self.assertLogs("c7n.providers", level="WARNING") as logs:
+            rtypes, missing = import_resource_classes(
+                resource_map, ["x.alpha", "x.beta"])
+        self.assertEqual(rtypes, [])
+        self.assertEqual(missing, [])
+        self.assertIn("unable to import x.alpha from nope_missing_module", logs.output[0])
+        self.assertIn("unable to import x.beta from nope_missing_module", logs.output[1])
+
+    def test_import_resource_classes_missing_module_type_subset(self):
+        resource_map = {
+            "x.alpha": "nope_missing_module.Alpha",
+            "x.beta": "nope_missing_module.Beta",
+        }
+        with self.assertLogs("c7n.providers", level="WARNING") as logs:
+            rtypes, missing = import_resource_classes(resource_map, ["x.alpha"])
+        self.assertEqual(rtypes, [])
+        self.assertEqual(missing, [])
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("unable to import x.alpha from nope_missing_module", logs.output[0])
+
 #    def test_import_resource_classes_wildcard(self):
 #        rtypes = import_resource_classes(ResourceMap, ('*',))
 
