@@ -1,6 +1,9 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+from botocore.exceptions import ClientError
+
 from c7n.actions import BaseAction
+from c7n.exceptions import PolicyExecutionError
 from c7n.filters import CrossAccountAccessFilter
 from c7n.filters.policystatement import HasStatementFilter
 from c7n.filters.vpc import SecurityGroupFilter, SubnetFilter, NetworkLocation
@@ -267,14 +270,23 @@ class DeleteFileSystem(BaseAction):
         # the file system cannot be deleted until they are gone.
         retry = get_retry(('ConflictException',), max_attempts=12)
         force = self.data.get('force', False)
+        failed = []
         for r in resources:
-            self.delete_access_points(client, r)
-            self.delete_mount_targets(client, r)
             try:
+                self.delete_access_points(client, r)
+                self.delete_mount_targets(client, r)
                 retry(client.delete_file_system,
                       fileSystemId=r['fileSystemId'], forceDelete=force)
             except client.exceptions.ResourceNotFoundException:
                 continue
+            except ClientError as e:
+                # keep going so one file system does not block the rest
+                self.log.error(
+                    "delete failed for file system %s: %s", r['fileSystemId'], e)
+                failed.append(r['fileSystemId'])
+        if failed:
+            raise PolicyExecutionError(
+                "delete failed on %d file system(s): %s" % (len(failed), ", ".join(failed)))
 
     def delete_access_points(self, client, resource):
         paginator = client.get_paginator('list_access_points')
