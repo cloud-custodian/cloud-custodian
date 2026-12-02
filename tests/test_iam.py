@@ -3738,6 +3738,60 @@ class CrossAccountChecker(TestCase):
         checker2 = PolicyChecker({"allowed_accounts": {"111111111111"}})
         self.assertEqual(len(checker2.check(policy)), 1)
 
+    def _called_via_policy(self, conditions):
+        return {
+            "Version": "2012-10-17",
+            "Statement": [{
+                "Effect": "Allow",
+                "Principal": "*",
+                "Action": "kms:Decrypt",
+                "Resource": "*",
+                "Condition": conditions,
+            }]
+        }
+
+    def test_called_via_with_org_id(self):
+        policy = self._called_via_policy({
+            "StringEquals": {"aws:PrincipalOrgID": "o-allowed"},
+            "ForAnyValue:StringEquals": {
+                "aws:CalledVia": "cloudformation.amazonaws.com"},
+        })
+        checker = PolicyChecker({"allowed_orgid": {"o-allowed"}})
+        self.assertEqual(checker.check(policy), [])
+
+        checker = PolicyChecker({"allowed_orgid": {"o-other"}})
+        self.assertEqual(len(checker.check(policy)), 1)
+
+    def test_called_via_first_and_last_with_account(self):
+        policy = self._called_via_policy({
+            "StringEquals": {
+                "aws:PrincipalAccount": "123456789012",
+                "aws:CalledViaFirst": "cloudformation.amazonaws.com",
+                "aws:CalledViaLast": "dynamodb.amazonaws.com",
+            },
+        })
+        checker = PolicyChecker({"allowed_accounts": {"123456789012"}})
+        self.assertEqual(checker.check(policy), [])
+
+        checker = PolicyChecker({"allowed_accounts": {"111111111111"}})
+        self.assertEqual(len(checker.check(policy)), 1)
+
+    def test_called_via_alone_is_violation(self):
+        policy = self._called_via_policy({
+            "ForAnyValue:StringEquals": {
+                "aws:CalledVia": "cloudformation.amazonaws.com"},
+        })
+        checker = PolicyChecker({"allowed_orgid": {"o-allowed"}})
+        self.assertEqual(len(checker.check(policy)), 1)
+
+    def test_called_via_whitelist_condition(self):
+        policy = self._called_via_policy({
+            "ForAnyValue:StringEquals": {
+                "aws:CalledVia": "cloudformation.amazonaws.com"},
+        })
+        checker = PolicyChecker({"whitelist_conditions": ["aws:CalledVia"]})
+        self.assertEqual(checker.check(policy), [])
+
     def test_get_whitelist_patterns(self):
         """Test CrossAccountAccessFilter.get_whitelist_patterns() without _from."""
         f = CrossAccountAccessFilter.__new__(CrossAccountAccessFilter)

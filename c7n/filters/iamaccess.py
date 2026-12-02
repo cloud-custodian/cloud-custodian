@@ -56,6 +56,11 @@ class PolicyChecker:
       - whitelist_conditions: a list of conditions that are considered
             sufficient enough to whitelist the statement.
     """
+
+    # Condition keys that only further restrict an existing grant.
+    narrowing_conditions = frozenset((
+        'aws:calledvia', 'aws:calledviafirst', 'aws:calledvialast'))
+
     def __init__(self, checker_config):
         self.checker_config = checker_config
 
@@ -173,7 +178,10 @@ class PolicyChecker:
         return not principal_ok
 
     def handle_conditions(self, s):
-        conditions = self.normalize_conditions(s)
+        whitelisted = self.whitelist_conditions
+        conditions = [
+            c for c in self.normalize_conditions(s)
+            if c['key'] not in self.narrowing_conditions or c['key'] in whitelisted]
         if not conditions:
             return False
 
