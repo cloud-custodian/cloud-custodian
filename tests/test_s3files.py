@@ -3,6 +3,11 @@
 import time
 from unittest import mock
 
+import pytest
+from botocore.exceptions import ClientError
+
+from c7n.exceptions import PolicyExecutionError
+
 from .common import BaseTest
 
 
@@ -185,3 +190,29 @@ class S3FilesAccessPointTest(BaseTest):
         names = [c[0] for c in client.method_calls if c[0].startswith('delete_')]
         self.assertEqual(
             names, ['delete_access_point', 'delete_mount_target', 'delete_file_system'])
+
+    def test_s3files_file_system_delete_continues_after_failure(self):
+        # A failure on one file system is reported after the others are deleted.
+        p = self.load_policy(
+            {'name': 's3files-delete-batch',
+             'resource': 'aws.s3files-file-system',
+             'actions': [{'type': 'delete'}]})
+        client = mock.MagicMock()
+        client.exceptions.ResourceNotFoundException = type(
+            'ResourceNotFoundException', (ClientError,), {})
+        client.get_paginator.return_value.paginate.return_value = [{}]
+        client.delete_file_system.side_effect = [
+            ClientError(
+                {'Error': {'Code': 'ValidationException', 'Message': 'pending export'}},
+                'DeleteFileSystem'),
+            {},
+        ]
+        session = mock.MagicMock()
+        session.client.return_value = client
+        with mock.patch('c7n.resources.s3files.local_session', return_value=session):
+            with pytest.raises(PolicyExecutionError, match='fs-1'):
+                p.resource_manager.actions[0].process(
+                    [{'fileSystemId': 'fs-1'}, {'fileSystemId': 'fs-2'}])
+        self.assertEqual(
+            [c.kwargs['fileSystemId'] for c in client.delete_file_system.call_args_list],
+            ['fs-1', 'fs-2'])
