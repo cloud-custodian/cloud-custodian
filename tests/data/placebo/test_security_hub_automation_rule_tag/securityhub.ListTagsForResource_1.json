@@ -1,0 +1,10 @@
+{
+    "status_code": 200,
+    "data": {
+        "ResponseMetadata": {},
+        "Tags": {
+            "c7n-placebo-created": "true",
+            "c7n-test": "added"
+        }
+    }
+}
