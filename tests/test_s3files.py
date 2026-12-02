@@ -1,5 +1,8 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import time
+from unittest import mock
+
 from .common import BaseTest
 
 
@@ -145,3 +148,40 @@ class S3FilesAccessPointTest(BaseTest):
         tags = client.list_tags_for_resource(
             resourceId=resources[0]['accessPointId'])['tags']
         self.assertIn({'key': 'Owner', 'value': 'c7n-test'}, tags)
+
+    def test_s3files_file_system_delete(self):
+        # the first DeleteFileSystem call is rejected while the mount
+        # target is still being deleted, and the action retries it.
+        self.patch(time, 'sleep', lambda delay: None)
+        session_factory = self.replay_flight_data('test_s3files_file_system_delete')
+        p = self.load_policy(
+            {'name': 's3files-delete',
+             'resource': 'aws.s3files-file-system',
+             'actions': [{'type': 'delete'}]},
+            session_factory=session_factory)
+        resources = p.run()
+        self.assertEqual(len(resources), 1)
+        self.assertEqual(resources[0]['fileSystemId'], 'fs-02d120d4ae6209b2d')
+
+    def test_s3files_file_system_delete_order_and_force(self):
+        p = self.load_policy(
+            {'name': 's3files-delete-force',
+             'resource': 'aws.s3files-file-system',
+             'actions': [{'type': 'delete', 'force': True}]})
+        client = mock.MagicMock()
+        client.get_paginator.side_effect = lambda op: mock.MagicMock(
+            paginate=mock.MagicMock(return_value=[{
+                'list_access_points': {'accessPoints': [{'accessPointId': 'fsap-1'}]},
+                'list_mount_targets': {'mountTargets': [{'mountTargetId': 'fsmt-1'}]},
+            }[op]]))
+        session = mock.MagicMock()
+        session.client.return_value = client
+        with mock.patch('c7n.resources.s3files.local_session', return_value=session):
+            p.resource_manager.actions[0].process([{'fileSystemId': 'fs-1'}])
+        client.delete_access_point.assert_called_once_with(accessPointId='fsap-1')
+        client.delete_mount_target.assert_called_once_with(mountTargetId='fsmt-1')
+        client.delete_file_system.assert_called_once_with(
+            fileSystemId='fs-1', forceDelete=True)
+        names = [c[0] for c in client.method_calls if c[0].startswith('delete_')]
+        self.assertEqual(
+            names, ['delete_access_point', 'delete_mount_target', 'delete_file_system'])

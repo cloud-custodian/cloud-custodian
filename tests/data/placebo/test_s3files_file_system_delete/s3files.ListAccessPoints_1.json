@@ -1,0 +1,15 @@
+{
+    "status_code": 200,
+    "data": {
+        "ResponseMetadata": {},
+        "accessPoints": [
+            {
+                "accessPointArn": "arn:aws:s3files:us-east-1:644160558196:file-system/fs-02d120d4ae6209b2d/access-point/fsap-0e635ea792b509a43",
+                "accessPointId": "fsap-0e635ea792b509a43",
+                "fileSystemId": "fs-02d120d4ae6209b2d",
+                "status": "available",
+                "ownerId": "644160558196"
+            }
+        ]
+    }
+}
