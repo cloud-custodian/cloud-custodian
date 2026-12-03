@@ -208,7 +208,14 @@ class ValuesFrom:
         self.resolver = URIResolver(manager.session_factory, self.cache)
 
     def get_contents(self):
-        _, format = os.path.splitext(urlparse(self.data['url']).path)
+        url = self.data['url']
+        _, format = os.path.splitext(urlparse(url).path)
+        if format[1:] not in self.supported_formats:
+            # the data file may only be named at the end of the query string,
+            # e.g. https://host/download.php?file=data.csv
+            _, url_format = os.path.splitext(url)
+            if url_format[1:] in self.supported_formats:
+                format = url_format
 
         if not format or self.data.get('format'):
             format = self.data.get('format', '')
