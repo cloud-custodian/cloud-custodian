@@ -1,6 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 import json
+import logging
 import os
 import tempfile
 import time
@@ -49,9 +50,10 @@ from c7n.resources.iam import (
     UserRemoveTag,
     UserTag,
     UserServiceSpecificCredentials,
-    apply_deny_statement,
+    PolicyDenyPermissions,
 )
 from c7n.resources import iam as iam_module
+from c7n.utils import local_session
 
 
 class UserCredentialReportTest(BaseTest):
@@ -2189,7 +2191,7 @@ def deny_stmt(actions, sid=DENY_SID, **scope):
 
 def test_apply_deny_statement_appends_when_absent():
     statements = [dict(ALLOW_ALL, Sid='A')]
-    result, changed = apply_deny_statement(
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
         statements, ['kms:Decrypt', 'kms:ReEncryptFrom'], SCOPE_ALL, DENY_SID)
 
     assert changed is True
@@ -2201,7 +2203,7 @@ def test_apply_deny_statement_appends_when_absent():
 
 def test_apply_deny_statement_is_idempotent():
     statements = [dict(ALLOW_ALL, Sid='A'), deny_stmt(['kms:Decrypt'])]
-    result, changed = apply_deny_statement(
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
         statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
 
     assert changed is False
@@ -2213,7 +2215,7 @@ def test_apply_deny_statement_ignores_action_order():
     # The filter may hand back actions in any order; that must not cost a
     # policy version, since a managed policy only keeps five.
     statements = [deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom'])]
-    _, changed = apply_deny_statement(
+    _, changed = PolicyDenyPermissions.apply_deny_statement(
         statements, ['kms:ReEncryptFrom', 'kms:Decrypt'], SCOPE_ALL, DENY_SID)
 
     assert changed is False
@@ -2221,7 +2223,7 @@ def test_apply_deny_statement_ignores_action_order():
 
 def test_apply_deny_statement_replaces_rather_than_duplicating():
     statements = [dict(ALLOW_ALL, Sid='A'), deny_stmt(['kms:Decrypt'])]
-    result, changed = apply_deny_statement(
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
         statements, ['kms:Decrypt', 'kms:ReEncryptFrom'], SCOPE_ALL, DENY_SID)
 
     assert changed is True
@@ -2231,7 +2233,7 @@ def test_apply_deny_statement_replaces_rather_than_duplicating():
 
 def test_apply_deny_statement_leaves_a_foreign_sid_alone():
     statements = [deny_stmt(['kms:Decrypt'], sid='someone-elses')]
-    result, changed = apply_deny_statement(
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
         statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
 
     assert changed is True
@@ -2243,7 +2245,7 @@ def test_apply_deny_statement_leaves_a_foreign_sid_alone():
 
 def test_apply_deny_statement_merge_unions_existing_actions():
     statements = [deny_stmt(['kms:Decrypt'])]
-    result, changed = apply_deny_statement(
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
         statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
 
     assert changed is True
@@ -2252,7 +2254,7 @@ def test_apply_deny_statement_merge_unions_existing_actions():
 
 def test_apply_deny_statement_merge_is_idempotent():
     statements = [deny_stmt(['kms:Decrypt', 's3:GetObject'])]
-    _, changed = apply_deny_statement(
+    _, changed = PolicyDenyPermissions.apply_deny_statement(
         statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
 
     assert changed is False
@@ -2262,11 +2264,51 @@ def test_apply_deny_statement_refuses_a_statement_it_did_not_write():
     # Carries the sid but also a Condition, so rewriting it into the managed
     # shape would drop the condition and narrow what it denies.
     statements = [{
-        'Sid': DENY_SID, 'Effect': 'Deny', 'Action': '*', 'Resource': '*',
+        'Sid': DENY_SID, 'Effect': 'Deny',
+        'Action': ['kms:Decrypt'], 'Resource': ['*'],
         'Condition': {'StringNotEquals': {'aws:SourceVpc': 'vpc-0123456789abcdef0'}}}]
 
     with pytest.raises(ValueError, match='was not written by this action'):
-        apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+        PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+
+def test_apply_deny_statement_refuses_a_non_list_action():
+    # IAM accepts a bare string here, so this is a statement someone else
+    # wrote, not one of ours.
+    statements = [{
+        'Sid': DENY_SID, 'Effect': 'Deny',
+        'Action': 'kms:Decrypt', 'Resource': ['*']}]
+
+    with pytest.raises(ValueError, match='was not written by this action'):
+        PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+
+def test_apply_deny_statement_refuses_an_allow_with_its_sid():
+    statements = [{
+        'Sid': DENY_SID, 'Effect': 'Allow',
+        'Action': ['kms:Decrypt'], 'Resource': ['*']}]
+
+    with pytest.raises(ValueError, match='was not written by this action'):
+        PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+
+def test_apply_deny_statement_accepts_a_scalar_scope():
+    # Terraform's jsonencode and the IAM console both write Resource as a
+    # bare string. It means the same as ["*"], so merging must not read it as
+    # a scope change and refuse the policy on every run from then on.
+    statements = [{
+        'Sid': DENY_SID, 'Effect': 'Deny',
+        'Action': ['kms:Decrypt'], 'Resource': '*'}]
+
+    statements, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID, merge=True)
+
+    # one rewrite into the canonical shape, and stable from there
+    assert changed is True
+    assert statements == [deny_stmt(['kms:Decrypt'])]
+    _, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID, merge=True)
+    assert changed is False
 
 
 def test_apply_deny_statement_refuses_a_scope_change_while_merging():
@@ -2276,7 +2318,7 @@ def test_apply_deny_statement_refuses_a_scope_change_while_merging():
     statements = [deny_stmt(['kms:Decrypt'])]
 
     with pytest.raises(ValueError, match='refusing to move them'):
-        apply_deny_statement(
+        PolicyDenyPermissions.apply_deny_statement(
             statements, ['s3:GetObject'], {'NotResource': [KEY_ARN]},
             DENY_SID, merge=True)
 
@@ -2290,28 +2332,35 @@ def test_apply_deny_statement_refuses_duplicate_sids():
     ]
 
     with pytest.raises(ValueError, match='carry the sid'):
-        apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+        PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
 
 
 def test_apply_deny_statement_ignores_scope_order():
     # A resources list built from a set arrives in a different order each
     # run. That must not read as a change and cost a policy version.
     statements = [deny_stmt(['kms:Decrypt'], Resource=['arn:a', 'arn:b'])]
-    _, changed = apply_deny_statement(
+    _, changed = PolicyDenyPermissions.apply_deny_statement(
         statements, ['kms:Decrypt'], {'Resource': ['arn:b', 'arn:a']}, DENY_SID)
 
     assert changed is False
 
 
 def test_apply_deny_statement_deduplicates_actions():
-    result, _ = apply_deny_statement(
+    result, _ = PolicyDenyPermissions.apply_deny_statement(
         [], ['kms:Decrypt', 'kms:Decrypt'], SCOPE_ALL, DENY_SID)
 
     assert result[-1]['Action'] == ['kms:Decrypt']
 
 
-class LimitExceeded(Exception):
-    pass
+class LimitExceeded(ClientError):
+    # botocore's is a ClientError subclass, and process() has an
+    # `except ClientError` arm, so a bare Exception would take a path that
+    # does not exist in production - and would skip manager.retry entirely,
+    # since get_retry only inspects ClientError.
+    def __init__(self, message=''):
+        super().__init__(
+            {'Error': {'Code': 'LimitExceeded', 'Message': message}},
+            'CreatePolicyVersion')
 
 
 def make_resource():
@@ -2331,8 +2380,10 @@ def make_client(version_count=1, statements=None, at_cap=False):
             'Statement': statements if statements is not None else [dict(ALLOW_ALL)],
         }}}
     if at_cap:
-        # IAM only reports the cap when the write is attempted.
-        client.create_policy_version.side_effect = [LimitExceeded(), None]
+        # IAM only reports the cap when the write is attempted, and the
+        # message is the only thing telling it apart from a size limit.
+        client.create_policy_version.side_effect = [
+            LimitExceeded('Cannot exceed quota for PolicyVersionsPerPolicy: 5'), None]
     # CreateDate deliberately runs opposite to VersionId, so a test asserting
     # the "oldest" version was pruned pins sorting by date and not by id.
     client.list_policy_versions.return_value = {
@@ -2523,8 +2574,8 @@ def test_deny_permissions_leaves_a_conditional_deny_with_its_sid_alone(test):
         dict(ALLOW_ALL),
         {'Sid': DENY_SID,
          'Effect': 'Deny',
-         'Action': '*',
-         'Resource': '*',
+         'Action': ['*'],
+         'Resource': ['*'],
          'Condition': {'StringNotEquals': {'aws:SourceVpc': 'vpc-0123456789abcdef0'}}},
     ])
 
@@ -2579,6 +2630,16 @@ def test_iam_policy_deny_permissions(test, iam_policy_deny_permissions):
     session_factory = test.replay_flight_data('iam_policy_deny_permissions')
     client = session_factory().client('iam')
 
+    # Placebo stores responses and replays them whatever the request was, so
+    # the recorded post-state below passes no matter what document the action
+    # sent. Hook the request to see what it actually wrote. It has to be
+    # before-parameter-build: placebo answers before-call itself, and botocore
+    # stops at the first handler that returns a response.
+    sent = []
+    local_session(session_factory).events.register(
+        'before-parameter-build.iam.CreatePolicyVersion',
+        lambda params, **kw: sent.append(json.loads(params['PolicyDocument'])))
+
     p = test.load_policy({
         'name': 'iam-policy-deny-permissions',
         'resource': 'aws.iam-policy',
@@ -2611,9 +2672,14 @@ def test_iam_policy_deny_permissions(test, iam_policy_deny_permissions):
     assert {'Sid': 'AllowAll', 'Effect': 'Allow',
             'Action': '*', 'Resource': '*'} in document['Statement']
 
+    # and the document c7n actually put on the wire matches the recording
+    assert len(sent) == 1
+    assert [s for s in sent[0]['Statement'] if s.get('Sid') == DENY_SID] == [
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom'])]
+
 
 def test_apply_deny_statement_takes_a_not_resource_scope():
-    result, changed = apply_deny_statement(
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
         [], ['kms:Decrypt'], {'NotResource': [KEY_ARN]}, DENY_SID)
 
     assert changed is True
@@ -2635,6 +2701,85 @@ def test_deny_permissions_except_resources_writes_not_resource(test):
     document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
     assert document['Statement'][-1] == deny_stmt(
         ['kms:Decrypt'], NotResource=[KEY_ARN])
+
+
+def test_deny_permissions_does_not_prune_for_a_size_limit(test):
+    # LimitExceeded is the only limit error IAM has, so it also covers
+    # PolicySize. Pruning cannot help there, and the retry would fail the
+    # same way, so a rollback point would be spent for nothing.
+    resource = make_resource()
+    client = make_client(version_count=5)
+    client.create_policy_version.side_effect = LimitExceeded(
+        'Cannot exceed quota for PolicySize: 6144')
+
+    with pytest.raises(LimitExceeded):
+        run_action(
+            test, {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
+            resource, client)
+
+    client.delete_policy_version.assert_not_called()
+
+
+def test_deny_permissions_rejects_excepting_every_resource(test):
+    # NotResource ['*'] excludes everything, so the Deny matches nothing and
+    # silently replaces a statement that did deny something.
+    with pytest.raises(PolicyValidationError, match='except-resources cannot contain'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'actions': [{
+                'type': 'deny-permissions',
+                'actions': ['kms:Decrypt'],
+                'except-resources': ['*']}]},
+            validate=True)
+
+
+def test_deny_permissions_rejects_a_wildcard_service_in_an_explicit_list(test):
+    # IAM answers MalformedPolicyDocument, which process() re-raises after the
+    # loop, so one config typo would take down the whole run.
+    with pytest.raises(PolicyValidationError, match='wildcard in the service half'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'actions': [{'type': 'deny-permissions', 'actions': ['*:*']}]},
+            validate=True)
+
+
+def test_deny_permissions_allows_a_bare_star_action(test):
+    # A bare * is legal IAM, unlike *:* - validation must not confuse them.
+    test.load_policy({
+        'name': 'iam-policy-deny',
+        'resource': 'aws.iam-policy',
+        'actions': [{'type': 'deny-permissions', 'actions': ['*']}]},
+        validate=True)
+
+
+def test_deny_permissions_matched_ignores_evaluations_that_are_not_allowed(test, caplog):
+    # An implicit deny is silence another policy can speak over. Making it
+    # explicit here would override all of them, so it is dropped and said out
+    # loud rather than written into the statement.
+    resource = make_resource()
+    resource['c7n:perm-matches'] = [
+        {'EvalActionName': 'kms:Decrypt', 'EvalDecision': 'allowed'},
+        {'EvalActionName': 'iam:PassRole', 'EvalDecision': 'implicitDeny'},
+    ]
+    client = make_client()
+
+    with caplog.at_level(logging.WARNING):
+        run_action(
+            test,
+            {'type': 'deny-permissions', 'actions': 'matched'},
+            resource, client,
+            filters=[{
+                'type': 'check-permissions',
+                'match': 'allowed',
+                'match-operator': 'or',
+                'actions': ['kms:Decrypt', 'iam:PassRole']}])
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'][-1]['Action'] == ['kms:Decrypt']
+    assert "Not denying already-denied actions" in caplog.text
+    assert "'iam:PassRole'" in caplog.text
 
 
 def test_deny_permissions_rejects_both_resource_forms(test):
