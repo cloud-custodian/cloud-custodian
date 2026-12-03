@@ -208,7 +208,7 @@ class ValuesFrom:
         self.resolver = URIResolver(manager.session_factory, self.cache)
 
     def get_contents(self):
-        _, format = os.path.splitext(self.data['url'])
+        _, format = os.path.splitext(urlparse(self.data['url']).path)
 
         if not format or self.data.get('format'):
             format = self.data.get('format', '')
