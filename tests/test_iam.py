@@ -2241,6 +2241,75 @@ def test_apply_deny_statement_leaves_a_foreign_sid_alone():
     ]
 
 
+def test_apply_deny_statement_merge_unions_existing_actions():
+    statements = [deny_stmt(['kms:Decrypt'])]
+    result, changed = apply_deny_statement(
+        statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
+
+    assert changed is True
+    assert result == [deny_stmt(['kms:Decrypt', 's3:GetObject'])]
+
+
+def test_apply_deny_statement_merge_is_idempotent():
+    statements = [deny_stmt(['kms:Decrypt', 's3:GetObject'])]
+    _, changed = apply_deny_statement(
+        statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
+
+    assert changed is False
+
+
+def test_apply_deny_statement_refuses_a_statement_it_did_not_write():
+    # Carries the sid but also a Condition, so rewriting it into the managed
+    # shape would drop the condition and narrow what it denies.
+    statements = [{
+        'Sid': DENY_SID, 'Effect': 'Deny', 'Action': '*', 'Resource': '*',
+        'Condition': {'StringNotEquals': {'aws:SourceVpc': 'vpc-0123456789abcdef0'}}}]
+
+    with pytest.raises(ValueError, match='was not written by this action'):
+        apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+
+def test_apply_deny_statement_refuses_a_scope_change_while_merging():
+    # The actions denied so far were denied everywhere. Carrying them onto a
+    # NotResource would allow them on the excepted key, which is not what
+    # narrowing the scope for a new action asked for.
+    statements = [deny_stmt(['kms:Decrypt'])]
+
+    with pytest.raises(ValueError, match='refusing to move them'):
+        apply_deny_statement(
+            statements, ['s3:GetObject'], {'NotResource': [KEY_ARN]},
+            DENY_SID, merge=True)
+
+
+def test_apply_deny_statement_refuses_duplicate_sids():
+    # Each passes the shape check on its own, but the rebuild keeps one
+    # statement, so the other's deny would be dropped.
+    statements = [
+        deny_stmt(['kms:Decrypt']),
+        deny_stmt(['s3:GetObject'], NotResource=['arn:aws:s3:::keep']),
+    ]
+
+    with pytest.raises(ValueError, match='carry the sid'):
+        apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+
+def test_apply_deny_statement_ignores_scope_order():
+    # A resources list built from a set arrives in a different order each
+    # run. That must not read as a change and cost a policy version.
+    statements = [deny_stmt(['kms:Decrypt'], Resource=['arn:a', 'arn:b'])]
+    _, changed = apply_deny_statement(
+        statements, ['kms:Decrypt'], {'Resource': ['arn:b', 'arn:a']}, DENY_SID)
+
+    assert changed is False
+
+
+def test_apply_deny_statement_deduplicates_actions():
+    result, _ = apply_deny_statement(
+        [], ['kms:Decrypt', 'kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+    assert result[-1]['Action'] == ['kms:Decrypt']
+
+
 class LimitExceeded(Exception):
     pass
 
@@ -2412,6 +2481,57 @@ def test_deny_permissions_matched_takes_actions_from_the_filter(test):
 
     document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
     assert document['Statement'][-1]['Action'] == ['kms:Decrypt', 'kms:ReEncryptFrom']
+
+
+def test_deny_permissions_matched_keeps_earlier_denies(test):
+    # An earlier run denied the KMS actions. The simulator now reports them as
+    # explicitDeny, so check-permissions leaves them out of c7n:perm-matches and
+    # hands over only the newly allowed s3:GetObject. Rewriting the Deny from
+    # that alone would lift the KMS denies.
+    resource = make_resource()
+    resource['c7n:perm-matches'] = [
+        {'EvalActionName': 's3:GetObject', 'EvalDecision': 'allowed'},
+    ]
+    client = make_client(statements=[
+        dict(ALLOW_ALL),
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom']),
+    ])
+
+    run_action(
+        test,
+        {'type': 'deny-permissions', 'actions': 'matched'},
+        resource, client,
+        filters=[{
+            'type': 'check-permissions',
+            'match': 'allowed',
+            'match-operator': 'or',
+            'actions': ['kms:Decrypt', 'kms:ReEncryptFrom', 's3:GetObject']}])
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'] == [
+        dict(ALLOW_ALL),
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom', 's3:GetObject']),
+    ]
+
+
+def test_deny_permissions_leaves_a_conditional_deny_with_its_sid_alone(test):
+    # Someone else's Deny already uses the Sid. Rewriting it into the managed
+    # shape would drop its Condition and swap a VPC-scoped deny-all for a Deny
+    # on kms:Decrypt alone, opening up everything else it blocked.
+    resource = make_resource()
+    client = make_client(statements=[
+        dict(ALLOW_ALL),
+        {'Sid': DENY_SID,
+         'Effect': 'Deny',
+         'Action': '*',
+         'Resource': '*',
+         'Condition': {'StringNotEquals': {'aws:SourceVpc': 'vpc-0123456789abcdef0'}}},
+    ])
+
+    run_action(
+        test, {'type': 'deny-permissions', 'actions': ['kms:Decrypt']}, resource, client)
+
+    client.create_policy_version.assert_not_called()
 
 
 def test_deny_permissions_honours_a_custom_sid(test):
