@@ -216,3 +216,29 @@ class S3FilesAccessPointTest(BaseTest):
         self.assertEqual(
             [c.kwargs['fileSystemId'] for c in client.delete_file_system.call_args_list],
             ['fs-1', 'fs-2'])
+
+    def test_s3files_file_system_delete_already_gone(self):
+        # Access points, mount targets and file systems removed by someone else
+        # between listing and deleting are skipped without an error.
+        p = self.load_policy(
+            {'name': 's3files-delete-gone',
+             'resource': 'aws.s3files-file-system',
+             'actions': [{'type': 'delete'}]})
+        client = mock.MagicMock()
+        not_found = type('ResourceNotFoundException', (ClientError,), {})
+        client.exceptions.ResourceNotFoundException = not_found
+        client.get_paginator.side_effect = lambda op: mock.MagicMock(
+            paginate=mock.MagicMock(return_value=[{
+                'list_access_points': {'accessPoints': [{'accessPointId': 'fsap-1'}]},
+                'list_mount_targets': {'mountTargets': [{'mountTargetId': 'fsmt-1'}]},
+            }[op]]))
+        error = {'Error': {'Code': 'ResourceNotFoundException', 'Message': 'gone'}}
+        client.delete_access_point.side_effect = not_found(error, 'DeleteAccessPoint')
+        client.delete_mount_target.side_effect = not_found(error, 'DeleteMountTarget')
+        client.delete_file_system.side_effect = not_found(error, 'DeleteFileSystem')
+        session = mock.MagicMock()
+        session.client.return_value = client
+        with mock.patch('c7n.resources.s3files.local_session', return_value=session):
+            p.resource_manager.actions[0].process([{'fileSystemId': 'fs-1'}])
+        client.delete_file_system.assert_called_once_with(
+            fileSystemId='fs-1', forceDelete=False)
