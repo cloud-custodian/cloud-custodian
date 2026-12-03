@@ -2272,15 +2272,20 @@ def test_apply_deny_statement_refuses_a_statement_it_did_not_write():
         PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
 
 
-def test_apply_deny_statement_refuses_a_non_list_action():
-    # IAM accepts a bare string here, so this is a statement someone else
-    # wrote, not one of ours.
+def test_apply_deny_statement_accepts_a_scalar_action():
+    # IAM hands the document back in whatever shape its author wrote, and
+    # terraform's jsonencode and the console both write a bare string for a
+    # single action. It carries nothing a list would not, so canonicalise it
+    # rather than read it as someone else's statement.
     statements = [{
         'Sid': DENY_SID, 'Effect': 'Deny',
         'Action': 'kms:Decrypt', 'Resource': ['*']}]
 
-    with pytest.raises(ValueError, match='was not written by this action'):
-        PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+    statements, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
+
+    assert changed is True
+    assert statements == [deny_stmt(['kms:Decrypt', 's3:GetObject'])]
 
 
 def test_apply_deny_statement_refuses_an_allow_with_its_sid():
@@ -2350,6 +2355,15 @@ def test_apply_deny_statement_deduplicates_actions():
         [], ['kms:Decrypt', 'kms:Decrypt'], SCOPE_ALL, DENY_SID)
 
     assert result[-1]['Action'] == ['kms:Decrypt']
+
+
+def test_apply_deny_statement_takes_a_not_resource_scope():
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
+        [], ['kms:Decrypt'], {'NotResource': [KEY_ARN]}, DENY_SID)
+
+    assert changed is True
+    assert result == [deny_stmt(['kms:Decrypt'], NotResource=[KEY_ARN])]
+    assert 'Resource' not in result[0]
 
 
 class LimitExceeded(ClientError):
@@ -2622,6 +2636,158 @@ def test_deny_permissions_skips_a_policy_deleted_mid_run(test):
     client.create_policy_version.assert_not_called()
 
 
+def test_deny_permissions_except_resources_writes_not_resource(test):
+    resource = make_resource()
+    client = make_client()
+
+    run_action(
+        test,
+        {'type': 'deny-permissions',
+         'actions': ['kms:Decrypt'],
+         'except-resources': [KEY_ARN]},
+        resource, client)
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'][-1] == deny_stmt(
+        ['kms:Decrypt'], NotResource=[KEY_ARN])
+
+
+def test_deny_permissions_does_not_prune_for_a_size_limit(test):
+    # LimitExceeded is the only limit error IAM has, so it also covers
+    # PolicySize. Pruning cannot help there, and the retry would fail the
+    # same way, so a rollback point would be spent for nothing.
+    resource = make_resource()
+    client = make_client(version_count=5)
+    client.create_policy_version.side_effect = LimitExceeded(
+        'Cannot exceed quota for PolicySize: 6144')
+
+    with pytest.raises(LimitExceeded):
+        run_action(
+            test, {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
+            resource, client)
+
+    client.delete_policy_version.assert_not_called()
+
+
+def test_deny_permissions_matched_ignores_evaluations_that_are_not_allowed(test, caplog):
+    # An implicit deny is silence another policy can speak over. Making it
+    # explicit here would override all of them, so it is dropped and said out
+    # loud rather than written into the statement.
+    resource = make_resource()
+    resource['c7n:perm-matches'] = [
+        {'EvalActionName': 'kms:Decrypt', 'EvalDecision': 'allowed'},
+        {'EvalActionName': 'iam:PassRole', 'EvalDecision': 'implicitDeny'},
+    ]
+    client = make_client()
+
+    with caplog.at_level(logging.WARNING):
+        run_action(
+            test,
+            {'type': 'deny-permissions', 'actions': 'matched'},
+            resource, client,
+            filters=[{
+                'type': 'check-permissions',
+                'match': 'allowed',
+                'match-operator': 'or',
+                'actions': ['kms:Decrypt', 'iam:PassRole']}])
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'][-1]['Action'] == ['kms:Decrypt']
+    assert "Not denying already-denied actions" in caplog.text
+    assert "'iam:PassRole'" in caplog.text
+
+
+def test_deny_permissions_rejects_both_resource_forms(test):
+    # IAM returns InvalidInput for a statement carrying Resource and
+    # NotResource, so this has to fail at policy load instead.
+    with pytest.raises(PolicyValidationError, match='cannot set both resources'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'actions': [{
+                'type': 'deny-permissions',
+                'actions': ['kms:Decrypt'],
+                'resources': ['*'],
+                'except-resources': [KEY_ARN]}]},
+            validate=True)
+
+
+def test_deny_permissions_rejects_excepting_every_resource(test):
+    # NotResource ['*'] excludes everything, so the Deny matches nothing and
+    # silently replaces a statement that did deny something.
+    with pytest.raises(PolicyValidationError, match='except-resources cannot contain'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'actions': [{
+                'type': 'deny-permissions',
+                'actions': ['kms:Decrypt'],
+                'except-resources': ['*']}]},
+            validate=True)
+
+
+def test_deny_permissions_rejects_a_malformed_action_name(test):
+    # IAM answers MalformedPolicyDocument, which process() re-raises after the
+    # loop, so one config typo would take down the whole run.
+    for action in ('*:*', 'Decrypt', '', 'kms:Decrypt:extra', ':Decrypt'):
+        with pytest.raises(
+                PolicyValidationError, match=r'neither \* nor service:Action'):
+            test.load_policy({
+                'name': 'iam-policy-deny',
+                'resource': 'aws.iam-policy',
+                'actions': [{'type': 'deny-permissions', 'actions': [action]}]},
+                validate=True)
+
+
+def test_deny_permissions_allows_a_bare_star_action(test):
+    # A bare * is legal IAM, unlike *:* - validation must not confuse them.
+    test.load_policy({
+        'name': 'iam-policy-deny',
+        'resource': 'aws.iam-policy',
+        'actions': [{'type': 'deny-permissions', 'actions': ['*']}]},
+        validate=True)
+
+
+def test_deny_permissions_matched_requires_check_permissions(test):
+    with pytest.raises(PolicyValidationError, match='requires a check-permissions filter'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'actions': [{'type': 'deny-permissions', 'actions': 'matched'}]},
+            validate=True)
+
+
+def test_deny_permissions_matched_requires_match_allowed(test):
+    # match: denied annotates only actions the simulator already denies, every
+    # one of which get_deny_actions drops. The policy would run and write
+    # nothing, so say so at load instead.
+    with pytest.raises(
+            PolicyValidationError, match='requires check-permissions match: allowed'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'filters': [{
+                'type': 'check-permissions',
+                'match': 'denied',
+                'actions': ['kms:Decrypt']}],
+            'actions': [{'type': 'deny-permissions', 'actions': 'matched'}]},
+            validate=True)
+
+
+def test_deny_permissions_permissions(test):
+    p = test.load_policy({
+        'name': 'iam-policy-deny',
+        'resource': 'aws.iam-policy',
+        'actions': [{'type': 'deny-permissions', 'actions': ['kms:Decrypt']}]})
+    assert set(p.resource_manager.actions[0].get_permissions()) == {
+        'iam:GetPolicy',
+        'iam:GetPolicyVersion',
+        'iam:ListPolicyVersions',
+        'iam:CreatePolicyVersion',
+        'iam:DeletePolicyVersion',
+    }
+
+
 @terraform('iam_policy_deny_permissions')
 def test_iam_policy_deny_permissions(test, iam_policy_deny_permissions):
     policy_arn = iam_policy_deny_permissions['aws_iam_policy.wildcard.arn']
@@ -2676,148 +2842,6 @@ def test_iam_policy_deny_permissions(test, iam_policy_deny_permissions):
     assert len(sent) == 1
     assert [s for s in sent[0]['Statement'] if s.get('Sid') == DENY_SID] == [
         deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom'])]
-
-
-def test_apply_deny_statement_takes_a_not_resource_scope():
-    result, changed = PolicyDenyPermissions.apply_deny_statement(
-        [], ['kms:Decrypt'], {'NotResource': [KEY_ARN]}, DENY_SID)
-
-    assert changed is True
-    assert result == [deny_stmt(['kms:Decrypt'], NotResource=[KEY_ARN])]
-    assert 'Resource' not in result[0]
-
-
-def test_deny_permissions_except_resources_writes_not_resource(test):
-    resource = make_resource()
-    client = make_client()
-
-    run_action(
-        test,
-        {'type': 'deny-permissions',
-         'actions': ['kms:Decrypt'],
-         'except-resources': [KEY_ARN]},
-        resource, client)
-
-    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
-    assert document['Statement'][-1] == deny_stmt(
-        ['kms:Decrypt'], NotResource=[KEY_ARN])
-
-
-def test_deny_permissions_does_not_prune_for_a_size_limit(test):
-    # LimitExceeded is the only limit error IAM has, so it also covers
-    # PolicySize. Pruning cannot help there, and the retry would fail the
-    # same way, so a rollback point would be spent for nothing.
-    resource = make_resource()
-    client = make_client(version_count=5)
-    client.create_policy_version.side_effect = LimitExceeded(
-        'Cannot exceed quota for PolicySize: 6144')
-
-    with pytest.raises(LimitExceeded):
-        run_action(
-            test, {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
-            resource, client)
-
-    client.delete_policy_version.assert_not_called()
-
-
-def test_deny_permissions_rejects_excepting_every_resource(test):
-    # NotResource ['*'] excludes everything, so the Deny matches nothing and
-    # silently replaces a statement that did deny something.
-    with pytest.raises(PolicyValidationError, match='except-resources cannot contain'):
-        test.load_policy({
-            'name': 'iam-policy-deny',
-            'resource': 'aws.iam-policy',
-            'actions': [{
-                'type': 'deny-permissions',
-                'actions': ['kms:Decrypt'],
-                'except-resources': ['*']}]},
-            validate=True)
-
-
-def test_deny_permissions_rejects_a_wildcard_service_in_an_explicit_list(test):
-    # IAM answers MalformedPolicyDocument, which process() re-raises after the
-    # loop, so one config typo would take down the whole run.
-    with pytest.raises(PolicyValidationError, match='wildcard in the service half'):
-        test.load_policy({
-            'name': 'iam-policy-deny',
-            'resource': 'aws.iam-policy',
-            'actions': [{'type': 'deny-permissions', 'actions': ['*:*']}]},
-            validate=True)
-
-
-def test_deny_permissions_allows_a_bare_star_action(test):
-    # A bare * is legal IAM, unlike *:* - validation must not confuse them.
-    test.load_policy({
-        'name': 'iam-policy-deny',
-        'resource': 'aws.iam-policy',
-        'actions': [{'type': 'deny-permissions', 'actions': ['*']}]},
-        validate=True)
-
-
-def test_deny_permissions_matched_ignores_evaluations_that_are_not_allowed(test, caplog):
-    # An implicit deny is silence another policy can speak over. Making it
-    # explicit here would override all of them, so it is dropped and said out
-    # loud rather than written into the statement.
-    resource = make_resource()
-    resource['c7n:perm-matches'] = [
-        {'EvalActionName': 'kms:Decrypt', 'EvalDecision': 'allowed'},
-        {'EvalActionName': 'iam:PassRole', 'EvalDecision': 'implicitDeny'},
-    ]
-    client = make_client()
-
-    with caplog.at_level(logging.WARNING):
-        run_action(
-            test,
-            {'type': 'deny-permissions', 'actions': 'matched'},
-            resource, client,
-            filters=[{
-                'type': 'check-permissions',
-                'match': 'allowed',
-                'match-operator': 'or',
-                'actions': ['kms:Decrypt', 'iam:PassRole']}])
-
-    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
-    assert document['Statement'][-1]['Action'] == ['kms:Decrypt']
-    assert "Not denying already-denied actions" in caplog.text
-    assert "'iam:PassRole'" in caplog.text
-
-
-def test_deny_permissions_rejects_both_resource_forms(test):
-    # IAM returns InvalidInput for a statement carrying Resource and
-    # NotResource, so this has to fail at policy load instead.
-    with pytest.raises(PolicyValidationError, match='cannot set both resources'):
-        test.load_policy({
-            'name': 'iam-policy-deny',
-            'resource': 'aws.iam-policy',
-            'actions': [{
-                'type': 'deny-permissions',
-                'actions': ['kms:Decrypt'],
-                'resources': ['*'],
-                'except-resources': [KEY_ARN]}]},
-            validate=True)
-
-
-def test_deny_permissions_matched_requires_check_permissions(test):
-    with pytest.raises(PolicyValidationError, match='requires a check-permissions filter'):
-        test.load_policy({
-            'name': 'iam-policy-deny',
-            'resource': 'aws.iam-policy',
-            'actions': [{'type': 'deny-permissions', 'actions': 'matched'}]},
-            validate=True)
-
-
-def test_deny_permissions_permissions(test):
-    p = test.load_policy({
-        'name': 'iam-policy-deny',
-        'resource': 'aws.iam-policy',
-        'actions': [{'type': 'deny-permissions', 'actions': ['kms:Decrypt']}]})
-    assert set(p.resource_manager.actions[0].get_permissions()) == {
-        'iam:GetPolicy',
-        'iam:GetPolicyVersion',
-        'iam:ListPolicyVersions',
-        'iam:CreatePolicyVersion',
-        'iam:DeletePolicyVersion',
-    }
 
 
 class IamGroupTests(BaseTest):

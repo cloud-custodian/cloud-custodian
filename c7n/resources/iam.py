@@ -1599,40 +1599,26 @@ class PolicyDelete(BaseAction):
 class PolicyDenyPermissions(BaseAction):
     """Append an explicit Deny for the given actions to a customer managed policy.
 
-    Deny beats any Allow, so this reaches a grant however it was written, including
-    ``Action: "*"`` and ``NotAction``. Removing the action by name only reaches a
-    policy that spells it out.
+    Deny beats any Allow, so this reaches a grant however it was written,
+    including ``Action: "*"`` and ``NotAction``, which removing the action by
+    name does not. It lands on every principal the policy is attached to and
+    overrides every other policy granting those actions, so scope it with
+    ``resources`` (a ``Resource``, default ``*``) or ``except-resources`` (a
+    ``NotResource``, exclusive with ``resources``) where that matters.
 
-    The Deny lands on every principal the policy is attached to, roles that
-    legitimately need the action included, and overrides any other policy that
-    grants it. Scope it with ``resources`` or ``except-resources`` rather than
-    leaving the default ``*`` where that matters.
+    ``actions`` is a list to deny, or ``matched`` to take what a
+    ``check-permissions`` filter reported as allowed, which needs ``match:
+    allowed`` on that filter. A list replaces what the managed statement held;
+    ``matched`` adds to it, since the filter stops reporting an action once it
+    is denied.
 
-    - ``actions`` the actions to deny, or ``matched`` to take them from a
-      ``check-permissions`` filter. An explicit list replaces whatever the
-      managed statement held. ``matched`` adds to it instead, since the filter
-      stops reporting an action once it is denied - so to drop an action from
-      the statement, name the ones to keep in an explicit list for one run.
-      ``matched`` takes only the actions the simulator reported as allowed, and
-      needs ``match: allowed`` on the filter. An action with a wildcard in its
-      service half, such as ``*:*``, is rejected either way.
-    - ``resources`` the Deny's ``Resource``, default ``*``. Naming ARNs denies only
-      those and leaves the rest allowed.
-    - ``except-resources`` the Deny's ``NotResource``, denying everywhere but the ARNs
-      given. ``*`` is rejected, since excluding every resource denies nothing.
-      Exclusive with ``resources``. With an explicit ``actions`` list the scope
-      is declarative and replaces what the statement held. While ``matched`` is
-      accumulating, changing either one skips the policy with a warning instead,
-      since the actions denied so far would move onto the new scope.
-    - ``sid`` names the managed statement, default ``c7nDenyPermissions``. It is
-      rewritten in place, so repeat runs cost no policy versions. Give each
-      custodian policy its own sid - two sharing one write to the same
-      statement, where an explicit list overwrites the other policy's actions
-      and ``matched`` quietly accumulates both. A statement already using the
-      sid that this action did not write is left alone and the policy skipped.
-
-    AWS managed policies are skipped, and the oldest non-default version is pruned
-    when the policy sits at the five version cap.
+    The Deny goes in one statement named by ``sid``, default
+    ``c7nDenyPermissions``, rewritten in place so repeat runs cost no policy
+    versions. Give each custodian policy its own sid, since two sharing one
+    write over each other. A statement carrying that sid which this action did
+    not write is left alone and the policy skipped. AWS managed policies are
+    skipped, and the oldest non-default version is pruned at the five version
+    cap.
 
     :example:
 
@@ -1702,13 +1688,26 @@ class PolicyDenyPermissions(BaseAction):
     scope_keys = frozenset(('Resource', 'NotResource'))
 
     @staticmethod
-    def has_wildcard_service(action):
-        """True when IAM would reject this action name.
+    def as_list(element):
+        """A policy element as a list, whether or not IAM wrote it as a scalar.
 
-        A bare ``*`` is legal, but a wildcard inside the service half is not,
-        so ``*:*`` and ``*:GetObject`` cannot go into a statement.
+        ``"Action": "kms:Decrypt"`` and ``["kms:Decrypt"]`` mean the same
+        thing, and either can come back from GetPolicyVersion.
         """
-        return action != '*' and '*' in action.split(':', 1)[0]
+        return element if isinstance(element, list) else [element]
+
+    @staticmethod
+    def is_valid_action(action):
+        """True when IAM would accept this action name.
+
+        A bare ``*`` is legal. Anything else is ``service:Action`` with both
+        halves filled in, a single colon, and no wildcard in the service half
+        - IAM rejects ``*:*`` as a malformed document.
+        """
+        if action == '*':
+            return True
+        service, colon, rest = action.partition(':')
+        return bool(service and colon and rest) and '*' not in service and ':' not in rest
 
     @classmethod
     def is_managed_statement(cls, statement, sid):
@@ -1722,7 +1721,7 @@ class PolicyDenyPermissions(BaseAction):
         return (
             statement.get('Sid') == sid
             and statement.get('Effect') == 'Deny'
-            and isinstance(statement.get('Action'), list)
+            and isinstance(statement.get('Action'), (str, list))
             and len(scope) == 1
             and set(statement) == cls.managed_statement_keys | scope
         )
@@ -1738,7 +1737,7 @@ class PolicyDenyPermissions(BaseAction):
         A scalar becomes a one-element list, because IAM accepts
         ``"Resource": "*"`` as readily as ``["*"]`` and they mean the same.
         """
-        return {k: sorted(set(v)) if isinstance(v, list) else [v]
+        return {k: sorted(set(cls.as_list(v)))
                 for k, v in element.items() if k in cls.scope_keys}
 
     @classmethod
@@ -1781,7 +1780,7 @@ class PolicyDenyPermissions(BaseAction):
                 f"{resource_scope}")
         if merge:
             deny_actions = set(deny_actions).union(
-                *(s['Action'] for s in managed))
+                *(cls.as_list(s['Action']) for s in managed))
         wanted = {
             'Sid': sid,
             'Effect': 'Deny',
@@ -1810,13 +1809,19 @@ class PolicyDenyPermissions(BaseAction):
                 raise PolicyValidationError(
                     f"policy:{self.manager.ctx.policy.name} action:{self.type} "
                     "with matched requires a check-permissions filter")
-        else:
-            wildcards = [a for a in self.data['actions']
-                         if self.has_wildcard_service(a)]
-            if wildcards:
+            if all(f.data.get('match') == 'denied' for f in checks):
                 raise PolicyValidationError(
                     f"policy:{self.manager.ctx.policy.name} action:{self.type} "
-                    f"actions {wildcards} put a wildcard in the service half, "
+                    "with matched requires check-permissions match: allowed, "
+                    "since an action the simulator already denies is not one "
+                    "this action can usefully deny")
+        else:
+            malformed = [a for a in self.data['actions']
+                         if not self.is_valid_action(a)]
+            if malformed:
+                raise PolicyValidationError(
+                    f"policy:{self.manager.ctx.policy.name} action:{self.type} "
+                    f"actions {malformed} are neither * nor service:Action, "
                     "which IAM rejects as a malformed policy document")
         return self
 
@@ -1862,10 +1867,10 @@ class PolicyDenyPermissions(BaseAction):
                 f"Not denying already-denied actions on {resource['Arn']}: "
                 f"{sorted(already)}. Use check-permissions match: allowed to "
                 "select the actions this can usefully deny.")
-        usable = {a for a in matched if not self.has_wildcard_service(a)}
+        usable = {a for a in matched if self.is_valid_action(a)}
         if usable != matched:
             self.log.warning(
-                f"Skipping actions with a wildcard service on {resource['Arn']}: "
+                f"Skipping action names IAM would reject on {resource['Arn']}: "
                 f"{sorted(matched - usable)}")
         return usable
 
