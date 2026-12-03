@@ -1,0 +1,26 @@
+{
+  "headers": {
+    "etag": "DHFS515WAhK2HV9FaXsS3tS9E4c=/mG4poWHBNtxhX5wko-VB-yGXLoA=",
+    "content-type": "application/json; charset=UTF-8",
+    "vary": "Origin, X-Origin, Referer",
+    "date": "Mon, 03 Apr 2023 22:29:47 GMT",
+    "server": "ESF",
+    "cache-control": "private",
+    "x-xss-protection": "0",
+    "x-frame-options": "SAMEORIGIN",
+    "x-content-type-options": "nosniff",
+    "alt-svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000",
+    "transfer-encoding": "chunked",
+    "status": "200",
+    "content-length": "8814",
+    "-content-encoding": "gzip",
+    "content-location": "https://compute.googleapis.com/compute/v1/projects/cloud-custodian?alt=json"
+  },
+  "body": {
+    "kind": "compute#project",
+    "id": "879501200065641786",
+    "creationTimestamp": "2020-12-18T02:26:29.288-08:00",
+    "name": "cloud-custodian",
+    "selfLink": "https://www.googleapis.com/compute/v1/projects/cloud-custodian"
+  }
+}
