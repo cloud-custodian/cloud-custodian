@@ -5244,3 +5244,24 @@ class S3ObjectLockFilterTest(BaseTest):
         resources = p.run()
         self.assertEqual(len(resources), 1)
         log_mock.error.assert_called()
+
+
+def test_s3_delete_bucket_s3files_attached(test):
+    # A bucket with an S3 Files file system attached cannot be deleted. The
+    # action logs why instead of raising, so the rest of the run continues.
+    p = test.load_policy({
+        'name': 's3-delete-s3files-attached',
+        'resource': 'aws.s3',
+        'actions': [{'type': 'delete', 'remove-contents': False}]})
+    action = p.resource_manager.actions[0]
+    client = mock.MagicMock()
+    client.delete_bucket.side_effect = ClientError(
+        {'Error': {'Code': 'BucketHasS3FileSystemAttached',
+                   'Message': 'Bucket has an S3 file system attached'}},
+        'DeleteBucket')
+    with mock.patch.object(s3, 'bucket_client', return_value=client), \
+            mock.patch.object(action.log, 'error') as log_error:
+        action.delete_bucket({'Name': 'my-bucket', 'Location': {'LocationConstraint': None}})
+    client.delete_bucket.assert_called_once_with(Bucket='my-bucket')
+    log_error.assert_called_once()
+    assert 'aws.s3files-file-system' in log_error.call_args[0][0]

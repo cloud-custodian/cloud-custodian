@@ -1,0 +1,11 @@
+{
+    "status_code": 409,
+    "data": {
+        "Error": {
+            "Message": "File system has mount targets that are still being deleted.",
+            "Code": "ConflictException"
+        },
+        "ResponseMetadata": {},
+        "message": "File system has mount targets that are still being deleted."
+    }
+}
