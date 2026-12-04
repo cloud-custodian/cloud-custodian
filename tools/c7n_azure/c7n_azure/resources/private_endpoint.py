@@ -9,8 +9,8 @@ from c7n_azure.actions.base import AzureBaseAction
 from c7n_azure.provider import resources
 from c7n_azure.resources.arm import ArmResourceManager
 
-# Azure renames the connection on the target side to '<resourceName>.<guid>', so
-# this name is never read back and only has to be stable within the endpoint.
+# Azure renames this on the target side to '<resourceName>.<guid>', so it is
+# never read back and only has to be stable within the endpoint.
 CONNECTION_NAME = 'c7n'
 
 # Microsoft.Network/privateEndpoints names are 2-64 characters, unique per
@@ -183,8 +183,8 @@ class SetPrivateEndpointAction(AzureBaseAction):
     schema = type_schema(
         'set-private-endpoint',
         **{
-            # The subnet is either a full id or vnet plus subnet under
-            # network-resource-group. Same for the zone.
+            # Nothing is required here because the subnet and the zone each
+            # take one of two forms. validate() does the pairing.
             'subnet-id': {'type': 'string'},
             'vnet': {'type': 'string', 'minLength': 1},
             'subnet': {'type': 'string', 'minLength': 1},
@@ -217,9 +217,8 @@ class SetPrivateEndpointAction(AzureBaseAction):
     group_id = None
 
     def process(self, resources, event=None):
-        # Every resource would PUT the same endpoint name and replace the one
-        # before it, leaving only the last resource with an endpoint while the
-        # run still reports success for all of them.
+        # Every resource would PUT the same name and replace the one before
+        # it, so only the last gets an endpoint and the run reports success.
         if self.data.get('name') and len(resources) > 1:
             raise PolicyExecutionError(
                 f"set-private-endpoint name applies to one resource, but "
@@ -242,8 +241,8 @@ class SetPrivateEndpointAction(AzureBaseAction):
             raise PolicyValidationError(
                 "set-private-endpoint takes private-dns-zone or private-dns-zone-id, "
                 "not both")
-        # The vnet is looked up once before any resource is in hand, so there is
-        # no matched resource to borrow a resource group from.
+        # The vnet is looked up before any resource is in hand, so there is
+        # none to borrow a resource group from.
         if (named or self.data.get('private-dns-zone')) \
                 and not self.data.get('network-resource-group'):
             raise PolicyValidationError(
@@ -303,8 +302,7 @@ class SetPrivateEndpointAction(AzureBaseAction):
         subnet = parse_resource_id(self.subnet_id)
         # "The private endpoint must be deployed in the same region and
         # subscription as the virtual network." The client only reaches the
-        # subscription the policy runs against, so a subnet anywhere else would
-        # be looked for in the wrong one.
+        # subscription being run, so a subnet elsewhere is looked for there.
         if (subnet.get('subscription') or '').lower() != self.subscription_id.lower():
             raise PolicyExecutionError(
                 f"set-private-endpoint subnet-id is in subscription "
@@ -312,16 +310,14 @@ class SetPrivateEndpointAction(AzureBaseAction):
                 f"subscription as its virtual network, which is "
                 f"{self.subscription_id}")
 
-        # The endpoint has to sit in the subnet's region and the subnet id does
-        # not carry one. The subnet is fixed by the policy, so this is one
-        # lookup per chunk of resources rather than one per resource.
+        # The endpoint sits in the subnet's region and the id carries none.
+        # The subnet is fixed by the policy, so it is one lookup per chunk.
         self.location = self.client.virtual_networks.get(
             subnet['resource_group'], subnet['name']).location
 
     def _process_resources(self, resources, event):
-        # AzureBaseAction logs and swallows per-resource errors outside pytest,
-        # so a policy would report success with nothing created. Work through
-        # the rest of the chunk, then raise one error naming every failure.
+        # AzureBaseAction swallows per-resource errors outside pytest, so a
+        # policy would report success with nothing created.
         self._prepare_processing()
         failures = []
         for r in resources:
