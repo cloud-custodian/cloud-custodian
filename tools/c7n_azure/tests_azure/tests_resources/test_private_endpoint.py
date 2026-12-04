@@ -339,6 +339,90 @@ class SetPrivateEndpointNameGuardTest(BaseTest):
         assert '2 matched' in str(caught.value)
 
 
+class SetPrivateEndpointWaitTest(BaseTest):
+    """The endpoint has to finish building before the zone group is written.
+
+    ``begin_create_or_update().result()`` waits on its own, but only while the
+    SDK's poller is the one doing the waiting. A caller that hands it a poller
+    which returns the first reply straight back, as test harnesses do to keep
+    recordings stable, writes the zone group against an endpoint Azure is still
+    building and the whole run fails.
+    """
+
+    RESOURCE = {'id': VAULT_ID, 'name': 'cctestkv', 'resourceGroup': 'app'}
+
+    def _action(self, **fields):
+        with self.sign_out_patch():
+            policy = self.load_policy({
+                'name': 'test-azure-keyvault-private-endpoint',
+                'resource': 'azure.keyvault',
+                'actions': [dict({
+                    'type': 'set-private-endpoint',
+                    'subnet-id': SUBNET_ID,
+                }, **fields)],
+            }, validate=True)
+        action = policy.resource_manager.actions[0]
+        # What _prepare_processing works out, which has its own tests above.
+        action.client = mock.Mock()
+        action.subnet_id = SUBNET_ID
+        action.zone_id = fields.get('private-dns-zone-id')
+        action.location = 'southcentralus'
+        action.READY_INTERVAL = 0
+        return action
+
+    def _endpoint(self, state: str, status: str = 'Approved') -> mock.Mock:
+        return mock.Mock(provisioning_state=state, **{
+            'private_link_service_connections': [
+                mock.Mock(**{'private_link_service_connection_state.status': status})],
+        })
+
+    def test_the_zone_group_waits_for_the_endpoint(self) -> None:
+        action = self._action(**{'private-dns-zone-id': ZONE_ID})
+        action.client.private_endpoints.get.side_effect = [
+            self._endpoint('Updating'), self._endpoint('Succeeded')]
+
+        action._process_resource(self.RESOURCE)
+
+        watched = ('private_endpoints.begin_create_or_update',
+                   'private_endpoints.get',
+                   'private_dns_zone_groups.begin_create_or_update')
+        calls = [c[0] for c in action.client.mock_calls if c[0] in watched]
+        assert calls == [
+            'private_endpoints.begin_create_or_update',
+            'private_endpoints.get',
+            'private_endpoints.get',
+            'private_dns_zone_groups.begin_create_or_update',
+        ]
+
+    def test_the_status_comes_from_the_readback(self) -> None:
+        # The create reply carries the state Azure accepted the request with, so
+        # a connection it goes on to approve can read Pending there.
+        action = self._action()
+        action.client.private_endpoints.begin_create_or_update.return_value \
+            .result.return_value = self._endpoint('Updating', status='Pending')
+        action.client.private_endpoints.get.return_value = self._endpoint('Succeeded')
+
+        assert '(Approved)' in action._process_resource(self.RESOURCE)
+
+    def test_a_failed_endpoint_is_reported(self) -> None:
+        action = self._action()
+        action.client.private_endpoints.get.return_value = self._endpoint('Failed')
+        with pytest.raises(PolicyExecutionError) as caught:
+            action._wait_until_ready('app', 'c7n-cctestkv-vault')
+        assert 'came back Failed' in str(caught.value)
+        # Reported on the first read rather than waited out to the timeout.
+        assert action.client.private_endpoints.get.call_count == 1
+
+    def test_an_endpoint_that_never_finishes_times_out(self) -> None:
+        action = self._action()
+        action.READY_TIMEOUT = 0
+        action.client.private_endpoints.get.return_value = self._endpoint('Updating')
+        with pytest.raises(PolicyExecutionError) as caught:
+            action._wait_until_ready('app', 'c7n-cctestkv-vault')
+        assert 'still Updating' in str(caught.value)
+        assert action.client.private_endpoints.get.call_count == 1
+
+
 class PrivateEndpointTest(BaseTest):
     recording_resource_group = RECORDING_RG
 
@@ -412,6 +496,9 @@ class SetPrivateEndpointTest(BaseTest):
 
         client = policy.resource_manager.get_client(
             'azure.mgmt.network.NetworkManagementClient')
+        # The cassette holds two reads of the endpoint on purpose. The action
+        # waits on the first before writing the zone group, and this is the
+        # second. Trimming either one breaks playback.
         endpoint = client.private_endpoints.get(RECORDING_RG, ACTION_ENDPOINT)
         # The endpoint sits in the subnet's region, which is not read from the
         # vault.

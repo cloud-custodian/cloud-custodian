@@ -1,6 +1,8 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 
+import time
+
 from msrestazure.tools import parse_resource_id
 
 from c7n.exceptions import PolicyExecutionError, PolicyValidationError
@@ -208,6 +210,8 @@ class SetPrivateEndpointAction(AzureBaseAction):
         'Microsoft.Network/virtualNetworks/subnets/join/action',
         # _prepare_processing reads the vnet to find the subnet's region.
         'Microsoft.Network/virtualNetworks/read',
+        # _wait_until_ready reads the endpoint back before the zone group write.
+        'Microsoft.Network/privateEndpoints/read',
         # Only needed when private-dns-zone-id is set.
         'Microsoft.Network/privateEndpoints/privateDnsZoneGroups/write',
         'Microsoft.Network/privateDnsZones/join/action',
@@ -215,6 +219,11 @@ class SetPrivateEndpointAction(AzureBaseAction):
 
     # Subclasses name the target's private link sub-resource, e.g. 'vault'.
     group_id = None
+
+    # An endpoint takes a few seconds to build. The wait below only loops when
+    # the create did not wait for itself, so the first read usually ends it.
+    READY_TIMEOUT = 300
+    READY_INTERVAL = 5
 
     def process(self, resources, event=None):
         # Every resource would PUT the same name and replace the one before
@@ -338,17 +347,47 @@ class SetPrivateEndpointAction(AzureBaseAction):
             raise exceptions[0]
         raise PolicyExecutionError('; '.join(str(e) for e in exceptions))
 
+    def _wait_until_ready(self, resource_group, name):
+        """Read the endpoint back until Azure has finished building it.
+
+        The DNS zone group is a second write against the endpoint, and it fails
+        while the endpoint is still ``Updating``. ``.result()`` covers that on
+        its own, but only while the SDK's poller is the one doing the waiting,
+        and a caller can hand it a poller that returns the first reply
+        instead, which is what test harnesses do to keep recordings stable.
+        Reading the endpoint back makes the wait the action's own.
+
+        The connection status comes from here too. The create reply carries the
+        state Azure accepted the request with, which can read ``Pending`` for a
+        connection it goes on to approve.
+        """
+        deadline = time.time() + self.READY_TIMEOUT
+        while True:
+            endpoint = self.client.private_endpoints.get(resource_group, name)
+            state = endpoint.provisioning_state
+            if state == 'Succeeded':
+                return endpoint
+            if state == 'Failed':
+                raise PolicyExecutionError(
+                    f"private endpoint '{name}' came back Failed")
+            if time.time() >= deadline:
+                raise PolicyExecutionError(
+                    f"private endpoint '{name}' was still {state} after "
+                    f"{self.READY_TIMEOUT} seconds")
+            time.sleep(self.READY_INTERVAL)
+
     def _process_resource(self, resource):
         group_id = self.data.get('group-id') or self.group_id
         name = self.data.get('name') or build_endpoint_name(resource['name'], group_id)
         resource_group = self.data.get('resource-group') or resource['resourceGroup']
 
-        endpoint = self.client.private_endpoints.begin_create_or_update(
+        self.client.private_endpoints.begin_create_or_update(
             resource_group,
             name,
             build_private_endpoint(
                 resource['id'], self.subnet_id, self.location, group_id),
         ).result()
+        endpoint = self._wait_until_ready(resource_group, name)
 
         zone_id = self.zone_id
         if zone_id:
@@ -357,7 +396,6 @@ class SetPrivateEndpointAction(AzureBaseAction):
                 build_dns_zone_group(zone_id),
             ).result()
 
-        # The create response carries the connection state, so no second read.
         connection = endpoint.private_link_service_connections[0]
         status = connection.private_link_service_connection_state.status
         if status != 'Approved':
