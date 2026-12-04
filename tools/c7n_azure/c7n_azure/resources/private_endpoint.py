@@ -146,7 +146,7 @@ class SetPrivateEndpointAction(AzureBaseAction):
     sub-resource.
 
     The endpoint is named ``c7n-<resource>-<group id>`` and lands in the matched
-    resource's resource group, unless you set ``name`` or ``resource-group``.
+    resource's resource group, unless you set ``resource-group``.
     Running the policy again rewrites that same endpoint instead of adding
     another one.
 
