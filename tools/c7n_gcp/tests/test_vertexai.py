@@ -3771,4 +3771,53 @@ def test_vertexai_tuning_job_unavailable_location(test, caplog):
 
     assert resources
     assert {r['c7n:location']['name'] for r in resources} == {'us-central1'}
-    assert 'Skipping location me-central2' in caplog.text
+    assert 'tuning jobs are not available there' in caplog.text
+    assert "locations/me-central2" in caplog.text
+
+
+def test_vertexai_tuning_job_query_filter_reaches_the_api(test):
+    """The query filter goes to tuningJobs.list rather than being dropped."""
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-tuning-job-filter',
+         'resource': 'gcp.vertex-ai-tuning-job',
+         'query': [
+             {'location': 'us-central1'},
+             {'filter': 'state="JOB_STATE_RUNNING"'}]})
+
+    assert len(calls) == 1
+    component, verb, params = calls[0]
+    assert component == 'projects.locations.tuningJobs'
+    assert verb == 'list'
+    assert params['filter'] == 'state="JOB_STATE_RUNNING"'
+    assert set(params) == {'filter', 'parent'}
+
+
+def test_vertexai_tuning_job_permission_denied_fails(test):
+    """A 403 that is not LOCATION_POLICY_VIOLATED is a real access problem,
+    so the policy fails instead of reporting no tuning jobs there.
+    """
+    policy = test.load_policy(
+        {'name': 'vertexai-tuning-job-permission-denied',
+         'resource': 'gcp.vertex-ai-tuning-job',
+         'query': [{'location': 'us-central1'}]})
+    manager = policy.resource_manager
+    session = Mock()
+    session.get_default_project.return_value = 'cloud-custodian'
+    location_manager = Mock()
+    location_manager.resources.return_value = [{'name': 'us-central1'}]
+    client = Mock()
+    error = _make_http_error(
+        403, "Permission 'aiplatform.tuningJobs.list' denied on resource",
+        reason='forbidden')
+    client.execute_paged_query.side_effect = error
+
+    with (
+        patch('c7n_gcp.resources.vertexai.local_session', return_value=session),
+        patch.object(manager, 'get_resource_manager', return_value=location_manager),
+        patch.object(manager, 'get_location_client', return_value=client),
+        pytest.raises(HttpError) as raised,
+        ):
+        manager._fetch_resources({})
+
+    assert raised.value is error

@@ -1,5 +1,6 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import contextlib
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -1583,10 +1584,9 @@ class VertexAITuningJob(VertexAIQueryManager):
         policies:
           - name: gcp-vertex-ai-tuning-jobs-long-running
             resource: gcp.vertex-ai-tuning-job
+            query:
+              - filter: 'state="JOB_STATE_RUNNING"'
             filters:
-              - type: value
-                key: state
-                value: JOB_STATE_RUNNING
               - type: value
                 key: startTime
                 value_type: age
@@ -1637,48 +1637,39 @@ class VertexAITuningJob(VertexAIQueryManager):
         permissions = ('aiplatform.tuningJobs.list',)
         urn_component = 'tuning-job'
 
-    def _fetch_resources(self, query):
-        """Enumerate Tuning Jobs per location, skipping denied locations.
+    @contextlib.contextmanager
+    def _ignore_access_errors(self):
+        """Skip a location where Tuning Jobs are not offered.
 
         Tuning Jobs are available in fewer locations than the rest of Vertex
         AI, and listing them in some (e.g. me-central2) is rejected with a
-        403 rather than returning an empty list. GCP uses the same 403 for a
-        missing permission, so log it rather than failing the whole policy
-        over one location.
+        403 rather than returning an empty list. GCP also answers a missing
+        permission with a 403, so only the one carrying
+        LOCATION_POLICY_VIOLATED is skipped, and any other still fails the
+        policy. The base _fetch_resources enters this once per location, so a
+        skip drops only that location.
         """
-        session = local_session(self.session_factory)
-        project = session.get_default_project()
+        try:
+            with super()._ignore_access_errors():
+                yield
+        except HttpError as e:
+            if e.resp.status != 403 or not _location_unavailable(e):
+                raise
+            self.log.warning(
+                'Skipping location, tuning jobs are not available there: %s', e.reason)
 
-        location_query = self._get_location_query()
-        location_manager = self.get_resource_manager(
-            resource_type='vertex-ai-location',
-            data=({'query': location_query} if location_query else {})
-        )
 
-        enum_op, path, _ = self.resource_type.enum_spec
-        all_resources = []
-        for location_instance in location_manager.resources():
-            location = location_instance['name']
-            client = self.get_location_client(session, location, self.resource_type.component)
-            params = {'parent': f'projects/{project}/locations/{location}'}
+def _location_unavailable(e):
+    """Whether a 403 means the location does not offer the API.
 
-            location_resources = []
-            try:
-                for page in client.execute_paged_query(enum_op, params):
-                    location_resources.extend(jmespath_search(path, page) or [])
-            except HttpError as e:
-                if e.resp.status != 403:
-                    raise
-                self.log.warning(
-                    'Skipping location %s, listing tuning jobs was denied: %s',
-                    location, e.reason)
-                continue
-
-            for resource in location_resources:
-                resource['c7n:location'] = location_instance
-            all_resources.extend(location_resources)
-
-        return all_resources
+    The reason sits under error.details as a google.rpc.ErrorInfo, where
+    extract_errors, which reads error.errors[0].reason, does not look.
+    """
+    try:
+        details = json.loads(e.content)['error'].get('details', ())
+        return any(d.get('reason') == 'LOCATION_POLICY_VIOLATED' for d in details)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
 
 
 @VertexAITuningJob.action_registry.register('cancel')
@@ -1701,10 +1692,9 @@ class VertexAITuningJobCancel(VertexAIMethodAction):
         policies:
           - name: cancel-long-running-tuning-jobs
             resource: gcp.vertex-ai-tuning-job
+            query:
+              - filter: 'state="JOB_STATE_RUNNING"'
             filters:
-              - type: value
-                key: state
-                value: JOB_STATE_RUNNING
               - type: value
                 key: startTime
                 value_type: age
