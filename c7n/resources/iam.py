@@ -1595,6 +1595,376 @@ class PolicyDelete(BaseAction):
             client.delete_policy(PolicyArn=r['Arn'])
 
 
+@Policy.action_registry.register('deny-permissions')
+class PolicyDenyPermissions(BaseAction):
+    """Append an explicit Deny for the given actions to a customer managed policy.
+
+    Deny beats any Allow, so this reaches a grant however it was written,
+    including ``Action: "*"`` and ``NotAction``, which removing the action by
+    name does not. It lands on every principal the policy is attached to and
+    overrides every other policy granting those actions, so scope it with
+    ``resources`` (a ``Resource``, default ``*``) or ``except-resources`` (a
+    ``NotResource``, exclusive with ``resources``) where that matters.
+
+    ``actions`` is a list to deny, or ``matched`` to take what a
+    ``check-permissions`` filter reported as allowed, which needs ``match:
+    allowed`` on that filter. A list replaces what the managed statement held;
+    ``matched`` adds to it, since the filter stops reporting an action once it
+    is denied.
+
+    The Deny goes in one statement named by ``sid``, default
+    ``c7nDenyPermissions``, rewritten in place so repeat runs cost no policy
+    versions. Give each custodian policy its own sid, since two sharing one
+    write over each other. A statement carrying that sid which this action did
+    not write is left alone and the policy skipped. AWS managed policies are
+    skipped too. At the five version cap IAM refuses the write and the policy
+    is skipped, unless ``prune-versions`` is set, which deletes the oldest
+    non-default version to make room.
+
+    :example:
+
+    Deny the KMS actions that the AWS Config rule
+    ``IAM_CUSTOMER_POLICY_BLOCKED_KMS_ACTIONS`` looks for. The Deny closes
+    the grant, but the Allow the rule reads stays in the document, so
+    whether the finding clears is untested.
+
+    .. code-block:: yaml
+
+        policies:
+          - name: iam-policy-deny-blocked-kms-actions
+            resource: aws.iam-policy
+            filters:
+              - type: check-permissions
+                match: allowed
+                match-operator: or
+                actions:
+                  - kms:Decrypt
+                  - kms:ReEncryptFrom
+            actions:
+              - type: deny-permissions
+                actions: matched
+
+    :example:
+
+    Keep the grant for one key and close it everywhere else:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: iam-policy-narrow-kms-decrypt
+            resource: aws.iam-policy
+            filters:
+              - type: check-permissions
+                match: allowed
+                actions:
+                  - kms:Decrypt
+            actions:
+              - type: deny-permissions
+                actions:
+                  - kms:Decrypt
+                except-resources:
+                  - arn:aws:kms:us-east-1:111111111111:key/abc-123
+    """
+
+    schema = type_schema(
+        'deny-permissions',
+        actions={'oneOf': [
+            {'enum': ['matched']},
+            {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1}]},
+        resources={'type': 'array', 'items': {'type': 'string'}, 'minItems': 1},
+        **{'except-resources': {
+            'type': 'array', 'items': {'type': 'string'}, 'minItems': 1},
+           'prune-versions': {'type': 'boolean'}},
+        sid={'type': 'string', 'minLength': 1, 'pattern': '^[0-9A-Za-z]+$'},
+        required=['actions'])
+
+    permissions = (
+        'iam:GetPolicy',
+        'iam:GetPolicyVersion',
+        'iam:ListPolicyVersions',
+        'iam:CreatePolicyVersion',
+        'iam:DeletePolicyVersion',
+    )
+
+    default_sid = 'c7nDenyPermissions'
+    max_versions = 5
+    version_quota = 'PolicyVersionsPerPolicy'
+    managed_statement_keys = frozenset(('Sid', 'Effect', 'Action'))
+    scope_keys = frozenset(('Resource', 'NotResource'))
+
+    @staticmethod
+    def is_valid_action(action):
+        """True when IAM would accept this action name.
+
+        A bare ``*`` is legal. Anything else is ``service:Action`` with both
+        halves filled in, a single colon, and no wildcard in the service half
+        - IAM rejects ``*:*`` as a malformed document.
+        """
+        if action == '*':
+            return True
+        service, colon, rest = action.partition(':')
+        return bool(service and colon and rest) and '*' not in service and ':' not in rest
+
+    @classmethod
+    def is_managed_statement(cls, statement, sid):
+        """True when the statement is one this action wrote, and nothing more.
+
+        Anything extra - a Condition, a Principal, NotAction - belongs to
+        whoever put it there, so the caller leaves the policy alone rather
+        than rewriting it into the managed shape and dropping what it carried.
+
+        Shape is evidence too. This action only ever writes Action and the
+        resource element as sorted lists, and IAM hands a document back as
+        its author wrote it rather than normalising it, so a bare string
+        under this sid came from somebody else.
+        """
+        scope = cls.scope_keys.intersection(statement)
+        return (
+            statement.get('Sid') == sid
+            and statement.get('Effect') == 'Deny'
+            and isinstance(statement.get('Action'), list)
+            and len(scope) == 1
+            and all(isinstance(statement[k], list) for k in scope)
+            and set(statement) == cls.managed_statement_keys | scope
+        )
+
+    @classmethod
+    def scope_of(cls, element):
+        """A statement's resource element, its ARNs sorted and deduplicated.
+
+        The result is compared against the statement already in the document
+        to decide whether to write a new version, so an unordered config value
+        must not read as a change. A managed policy keeps only five versions.
+        """
+        return {k: sorted(set(v))
+                for k, v in element.items() if k in cls.scope_keys}
+
+    @classmethod
+    def apply_deny_statement(cls, statements, deny_actions, resource_scope,
+                             sid, merge=False):
+        """Add or update a single managed Deny statement in a policy document.
+
+        ``resource_scope`` is the statement's resource element, either
+        ``{'Resource': [...]}`` or ``{'NotResource': [...]}``. IAM rejects a
+        statement carrying both.
+
+        ``merge`` keeps the actions already denied and adds to them.
+        ``matched`` mode needs it: an action denied on an earlier run comes
+        back from the simulator as denied, so the filter stops reporting it,
+        and rebuilding the statement from the filter alone would lift that
+        deny.
+
+        Raises ``ValueError`` for a document this action cannot safely
+        rewrite, which the caller turns into a skip with a warning.
+
+        Returns ``(statements, changed)``. Makes no API calls.
+        """
+        resource_scope = cls.scope_of(resource_scope)
+        managed = [s for s in statements if s.get('Sid') == sid]
+        if any(not cls.is_managed_statement(s, sid) for s in managed):
+            raise ValueError(
+                f"statement {sid} was not written by this action, "
+                "refusing to overwrite it")
+        if len(managed) > 1:
+            raise ValueError(
+                f"{len(managed)} statements carry the sid {sid}, "
+                "refusing to collapse them into one")
+        if merge and managed and cls.scope_of(managed[0]) != resource_scope:
+            # Merging would rewrite the actions denied so far onto the newly
+            # configured scope, lifting the deny wherever the old scope
+            # reached and the new one does not. Leave the policy for a human.
+            raise ValueError(
+                f"statement {sid} denies {managed[0]['Action']} on "
+                f"{cls.scope_of(managed[0])}, refusing to move them to "
+                f"{resource_scope}")
+        if merge:
+            deny_actions = set(deny_actions).union(
+                *(s['Action'] for s in managed))
+        wanted = {
+            'Sid': sid,
+            'Effect': 'Deny',
+            'Action': sorted(set(deny_actions)),
+            **resource_scope,
+        }
+        if managed == [wanted]:
+            return statements, False
+        return [s for s in statements if s.get('Sid') != sid] + [wanted], True
+
+    def validate(self):
+        if 'resources' in self.data and 'except-resources' in self.data:
+            raise PolicyValidationError(
+                f"policy:{self.manager.ctx.policy.name} action:{self.type} "
+                "cannot set both resources and except-resources, since IAM "
+                "rejects a statement carrying Resource and NotResource")
+        if '*' in self.data.get('except-resources', ()):
+            raise PolicyValidationError(
+                f"policy:{self.manager.ctx.policy.name} action:{self.type} "
+                "except-resources cannot contain *, since a NotResource "
+                "excluding every resource denies nothing")
+        if self.data['actions'] == 'matched':
+            checks = [f for f in self.manager.iter_filters()
+                      if isinstance(f, CheckPermissions)]
+            if not checks:
+                raise PolicyValidationError(
+                    f"policy:{self.manager.ctx.policy.name} action:{self.type} "
+                    "with matched requires a check-permissions filter")
+            if all(f.data.get('match') == 'denied' for f in checks):
+                raise PolicyValidationError(
+                    f"policy:{self.manager.ctx.policy.name} action:{self.type} "
+                    "with matched requires check-permissions match: allowed, "
+                    "since an action the simulator already denies is not one "
+                    "this action can usefully deny")
+        else:
+            malformed = [a for a in self.data['actions']
+                         if not self.is_valid_action(a)]
+            if malformed:
+                raise PolicyValidationError(
+                    f"policy:{self.manager.ctx.policy.name} action:{self.type} "
+                    f"actions {malformed} are neither * nor service:Action, "
+                    "which IAM rejects as a malformed policy document")
+        return self
+
+    def process(self, resources):
+        client = local_session(self.manager.session_factory).client('iam')
+
+        rcount = len(resources)
+        resources = [r for r in resources if Arn.parse(r['Arn']).account_id != 'aws']
+        if len(resources) != rcount:
+            self.log.warning(
+                f"Implicitly filtering AWS managed policies: {rcount} -> {len(resources)}")
+
+        error = None
+        for r in resources:
+            deny_actions = self.get_deny_actions(r)
+            if not deny_actions:
+                self.log.warning(f"No actions to deny on {r['Arn']}, skipping")
+                continue
+            try:
+                self.process_policy(client, r, deny_actions)
+            except ValueError as e:
+                self.log.warning(f"Skipping {r['Arn']}: {e}")
+                continue
+            except ClientError as e:
+                self.log.warning(
+                    f"Error denying permissions on {r['Arn']}: {e}")
+                error = e
+        if error:
+            raise error
+
+    def get_deny_actions(self, resource):
+        if self.data['actions'] != 'matched':
+            return self.data['actions']
+        evaluations = resource.get(CheckPermissions.eval_annotation, ())
+        # Only what the simulator says is allowed is worth denying. An
+        # implicit deny is silence another policy can speak over, and making
+        # it explicit here would override all of them.
+        matched = {e['EvalActionName'] for e in evaluations
+                   if e.get('EvalDecision') == 'allowed'}
+        already = {e['EvalActionName'] for e in evaluations} - matched
+        if already:
+            self.log.warning(
+                f"Not denying already-denied actions on {resource['Arn']}: "
+                f"{sorted(already)}. Use check-permissions match: allowed to "
+                "select the actions this can usefully deny.")
+        usable = {a for a in matched if self.is_valid_action(a)}
+        if usable != matched:
+            self.log.warning(
+                f"Skipping action names IAM would reject on {resource['Arn']}: "
+                f"{sorted(matched - usable)}")
+        return usable
+
+    def get_resource_scope(self):
+        if 'except-resources' in self.data:
+            return {'NotResource': list(self.data['except-resources'])}
+        return {'Resource': list(self.data.get('resources', ['*']))}
+
+    def get_document(self, client, resource):
+        # Re-read the live default version rather than trusting the
+        # DefaultVersionId enumerated into the resource dict or the document
+        # cached on c7n:policy by check-permissions. Resources are cached for
+        # 15 minutes by default (c7n/cli.py:98), and writing a stale document
+        # back as the new default would silently revert anything changed in
+        # the meantime.
+        policy = self.manager.retry(
+            client.get_policy, PolicyArn=resource['Arn'],
+            ignore_err_codes=('NoSuchEntity',))
+        if not policy:
+            return None
+        version = self.manager.retry(
+            client.get_policy_version,
+            PolicyArn=resource['Arn'],
+            VersionId=policy['Policy']['DefaultVersionId'],
+            ignore_err_codes=('NoSuchEntity',))
+        if not version:
+            return None
+        return version['PolicyVersion'].get('Document')
+
+    def process_policy(self, client, resource, deny_actions):
+        document = self.get_document(client, resource)
+        if not document:
+            self.log.warning(
+                f"No policy document for {resource['Arn']}, skipping")
+            return
+        statements = document['Statement']
+        if isinstance(statements, dict):
+            statements = [statements]
+        statements, changed = self.apply_deny_statement(
+            statements, deny_actions,
+            self.get_resource_scope(),
+            self.data.get('sid', self.default_sid),
+            merge=self.data['actions'] == 'matched')
+        if not changed:
+            return
+        new_document = json.dumps(dict(document, Statement=statements))
+        try:
+            self.write_version(client, resource['Arn'], new_document)
+        except client.exceptions.LimitExceededException as e:
+            # LimitExceeded is the only limit error IAM has, so it also
+            # covers PolicySize. Pruning cannot help there, and deleting a
+            # version to retry a write that will fail again spends a
+            # rollback point for nothing.
+            if self.version_quota not in str(e):
+                raise
+            if not self.data.get('prune-versions'):
+                self.log.warning(
+                    f"{resource['Arn']} is at the five version cap. Set "
+                    "prune-versions: true to delete its oldest version and "
+                    "retry, or free a slot yourself")
+                return
+            self.prune_versions(client, resource['Arn'])
+            self.write_version(client, resource['Arn'], new_document)
+
+    def write_version(self, client, arn, document):
+        self.manager.retry(
+            client.create_policy_version,
+            PolicyArn=arn,
+            PolicyDocument=document,
+            SetAsDefault=True,
+            ignore_err_codes=('NoSuchEntity',))
+
+    def prune_versions(self, client, arn):
+        versions = self.manager.retry(
+            client.list_policy_versions, PolicyArn=arn,
+            ignore_err_codes=('NoSuchEntity',))
+        if not versions:
+            return
+        versions = versions['Versions']
+        if len(versions) < self.max_versions:
+            return
+        # One slot is all a create needs, and the default version cannot be
+        # deleted, so free the oldest of the rest.
+        oldest = min(
+            (v for v in versions if not v['IsDefaultVersion']),
+            key=lambda v: v['CreateDate'])
+        self.log.warning(
+            f"Deleting policy version {oldest['VersionId']} of {arn} "
+            "to free a slot at the five version cap")
+        self.manager.retry(
+            client.delete_policy_version,
+            PolicyArn=arn, VersionId=oldest['VersionId'],
+            ignore_err_codes=('NoSuchEntity', 'DeleteConflict'))
+
+
 ###############################
 #    IAM Instance Profiles    #
 ###############################
