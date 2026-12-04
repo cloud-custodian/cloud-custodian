@@ -70,12 +70,12 @@ def build_private_endpoint(target_id: str, subnet_id: str, location: str,
                            group_id: str) -> dict:
     """Build the request body for an endpoint pointing at a resource.
 
-    Split out so a unit test can check it, because cassettes match on method
-    and URL and never look at the body, so a wrong subnet, target or group id
-    replays green.
+    Split out so a unit test can check it. Cassettes match on method and URL
+    and never read the body, so a wrong subnet, target or group id replays
+    green.
 
-    ``location`` is the subnet's vnet's region, not the target's. The endpoint
-    has to sit with the vnet and the target can be somewhere else.
+    ``location`` is the vnet's region, not the target's. The endpoint sits
+    with the vnet, the target can be elsewhere.
     """
     return {
         'location': location,
@@ -96,9 +96,9 @@ def build_dns_zone_group(zone_id: str) -> dict:
     """Build the request body for an endpoint's private DNS zone group.
 
     Each config needs a name of its own. The REST sample leaves it out and the
-    write comes back ``InvalidRequestFormat: item.Name is null``. The zone name
-    with its dots swapped for hyphens is what the portal picks, and it stays
-    unique if more zones ever go in one group.
+    write comes back ``InvalidRequestFormat: item.Name is null``. Dots swapped
+    for hyphens is what the portal picks, and it stays unique if more zones
+    ever share a group.
     """
     return {
         'properties': {
@@ -113,10 +113,10 @@ def build_dns_zone_group(zone_id: str) -> dict:
 def build_endpoint_name(resource_name: str, group_id: str) -> str:
     """Derive a stable endpoint name for a resource and sub-resource.
 
-    It has to come out the same every run. Writing the same name again updates
-    in place and costs nothing, but a generated name would add a second billed
-    endpoint every run, and a truncated one could point at a resource that only
-    shares a name prefix. So this raises rather than cutting the name short.
+    It has to come out the same every run. The same name updates in place and
+    costs nothing, while a generated one would add a second billed endpoint
+    every run. A truncated one could point at a resource that only shares a
+    name prefix, so this raises instead of cutting the name short.
     """
     name = f'c7n-{resource_name}-{group_id}'
     if len(name) > MAX_ENDPOINT_NAME:
@@ -131,37 +131,32 @@ def build_endpoint_name(resource_name: str, group_id: str) -> str:
 class SetPrivateEndpointAction(AzureBaseAction):
     """Create a private endpoint pointing at the matched resource.
 
-    Name the subnet as ``vnet`` and ``subnet`` under ``network-resource-group``,
-    or as a full ``subnet-id`` if you have one to hand. The zone goes the same
-    two ways, ``private-dns-zone`` or ``private-dns-zone-id``. An endpoint has to
-    go in the same subscription as its virtual network, so a ``subnet-id``
-    pointing somewhere else is rejected.
+    Say where it goes, by name or by full id:
 
-    ``name`` renames the endpoint, which only makes sense for a policy matching
-    one resource. Several resources under one name would each overwrite the
-    last, so that is rejected too.
+    - ``vnet`` and ``subnet``, or ``subnet-id``
+    - ``private-dns-zone``, or ``private-dns-zone-id``
+    - ``network-resource-group`` holds both, and goes with the name forms
 
-    Each resource that supports this sets its own ``group_id``, so a policy only
-    has to name the subnet. Set ``group-id`` yourself to reach a different
-    sub-resource.
+    Optional:
 
-    The endpoint is named ``c7n-<resource>-<group id>`` and lands in the matched
-    resource's resource group, unless you set ``resource-group``.
-    Running the policy again rewrites that same endpoint instead of adding
-    another one.
+    - ``group-id`` reaches a sub-resource other than this resource's default
+    - ``name`` renames the endpoint, one resource at a time, or they overwrite
+      each other
+    - ``resource-group`` puts it somewhere other than the matched resource's
 
-    A zone is optional but you usually want one, because without it the endpoint
-    gets a private IP that nothing resolves to. Every client in a vnet linked to
-    that zone starts using the private IP straight away.
+    The endpoint goes in the same subscription and region as the vnet, so a
+    ``subnet-id`` from anywhere else is rejected. Its default name,
+    ``c7n-<resource>-<group id>``, comes out the same every run, so running the
+    policy again rewrites that one endpoint instead of adding another.
+
+    Skip the zone and the endpoint gets a private IP that nothing resolves to.
     ``requiredZoneNames`` on the target's ``privateLinkResources`` says which
-    zone matches the sub-resource.
+    zone goes with the sub-resource.
 
-    The connection is approved as it is created if you hold
-    ``privateEndpointConnectionsApproval/action`` on the target. Without that it
-    lands ``Pending`` and carries no traffic, and the action warns rather than
-    failing the run.
-
-    Private endpoints are billed, so pair a broad policy with ``max-resources``.
+    Without ``privateEndpointConnectionsApproval/action`` on the target the
+    endpoint lands ``Pending`` and carries no traffic, and the action warns
+    rather than failing the run. They are billed either way, so pair a broad
+    policy with ``max-resources``.
 
     :example:
 
