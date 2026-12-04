@@ -85,6 +85,11 @@ class SetFlowLog(AzureBaseAction):
     rather than silently creating one, since choosing a storage account and Network
     Watcher for a brand-new flow log requires a decision this action doesn't make.
 
+    ``retention`` sets an exact retention period in days (with ``0`` for indefinite
+    retention). ``min-retention`` acts as a floor instead: it raises retention to
+    at least ``min-retention`` days, leaving existing values at or above the floor
+    or set to ``0`` (indefinite) untouched.
+
     :example:
 
     Bring vnets found by the ``flow-logs`` filter into compliance with a 90-day
@@ -117,10 +122,14 @@ class SetFlowLog(AzureBaseAction):
             'storage-account': {'type': 'string'},
             'enabled': {'type': 'boolean'},
             'retention': {'type': 'integer', 'minimum': 0},
+            'min-retention': {'type': 'integer', 'minimum': 1},
         }
     )
 
     def validate(self):
+        if 'retention' in self.data and 'min-retention' in self.data:
+            raise PolicyValidationError(
+                "set-flow-log cannot specify both 'retention' and 'min-retention'")
         storage_account = self.data.get('storage-account')
         if storage_account is not None:
             parsed = parse_resource_id(storage_account)
@@ -146,7 +155,8 @@ class SetFlowLog(AzureBaseAction):
         for r in resources:
             try:
                 result = self._process_resource(r)
-                self._log_modified_resource(r, result)
+                if result is not None:
+                    self._log_modified_resource(r, result)
             except Exception as e:
                 self.log.exception(f"{self.type} failed for '{r['name']}'.",
                                    extra=self._get_action_log_metadata(r))
@@ -177,14 +187,31 @@ class SetFlowLog(AzureBaseAction):
         # existing model and PUT it back, so anything this action doesn't manage
         # (Traffic Analytics, format, tags, ...) is preserved.
         flow_log = self.client.flow_logs.get(watcher_rg, watcher_name, flow_log_name)
-        if 'enabled' in self.data:
+        changed = False
+        if 'enabled' in self.data and flow_log.enabled != self.data['enabled']:
             flow_log.enabled = self.data['enabled']
+            changed = True
         if 'retention' in self.data:
             retention = self.data['retention']
             flow_log.retention_policy = RetentionPolicyParameters(
                 days=retention, enabled=retention != 0)
-        if 'storage-account' in self.data:
+            changed = True
+        elif 'min-retention' in self.data:
+            min_retention = self.data['min-retention']
+            policy = flow_log.retention_policy
+            if policy is None or policy.days is None or (
+                    policy.days != 0 and policy.days < min_retention):
+                flow_log.retention_policy = RetentionPolicyParameters(
+                    days=min_retention, enabled=True)
+                changed = True
+        if 'storage-account' in self.data and (
+                not flow_log.storage_id or
+                flow_log.storage_id.lower() != self.data['storage-account'].lower()):
             flow_log.storage_id = self.data['storage-account']
+            changed = True
+
+        if not changed:
+            return None
 
         self.client.flow_logs.begin_create_or_update(
             watcher_rg, watcher_name, flow_log_name, flow_log
