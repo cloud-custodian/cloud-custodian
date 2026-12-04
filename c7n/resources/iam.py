@@ -1617,12 +1617,16 @@ class PolicyDenyPermissions(BaseAction):
     versions. Give each custodian policy its own sid, since two sharing one
     write over each other. A statement carrying that sid which this action did
     not write is left alone and the policy skipped. AWS managed policies are
-    skipped, and the oldest non-default version is pruned at the five version
-    cap.
+    skipped too. At the five version cap IAM refuses the write and the policy
+    is skipped, unless ``prune-versions`` is set, which deletes the oldest
+    non-default version to make room.
 
     :example:
 
-    Deny the KMS actions that AWS Config flags on customer managed policies:
+    Deny the KMS actions that the AWS Config rule
+    ``IAM_CUSTOMER_POLICY_BLOCKED_KMS_ACTIONS`` looks for. The Deny closes
+    the grant, but the Allow the rule reads stays in the document, so
+    whether the finding clears is untested.
 
     .. code-block:: yaml
 
@@ -1669,7 +1673,8 @@ class PolicyDenyPermissions(BaseAction):
             {'type': 'array', 'items': {'type': 'string'}, 'minItems': 1}]},
         resources={'type': 'array', 'items': {'type': 'string'}, 'minItems': 1},
         **{'except-resources': {
-            'type': 'array', 'items': {'type': 'string'}, 'minItems': 1}},
+            'type': 'array', 'items': {'type': 'string'}, 'minItems': 1},
+           'prune-versions': {'type': 'boolean'}},
         sid={'type': 'string', 'minLength': 1, 'pattern': '^[0-9A-Za-z]+$'},
         required=['actions'])
 
@@ -1686,15 +1691,6 @@ class PolicyDenyPermissions(BaseAction):
     version_quota = 'PolicyVersionsPerPolicy'
     managed_statement_keys = frozenset(('Sid', 'Effect', 'Action'))
     scope_keys = frozenset(('Resource', 'NotResource'))
-
-    @staticmethod
-    def as_list(element):
-        """A policy element as a list, whether or not IAM wrote it as a scalar.
-
-        ``"Action": "kms:Decrypt"`` and ``["kms:Decrypt"]`` mean the same
-        thing, and either can come back from GetPolicyVersion.
-        """
-        return element if isinstance(element, list) else [element]
 
     @staticmethod
     def is_valid_action(action):
@@ -1716,13 +1712,19 @@ class PolicyDenyPermissions(BaseAction):
         Anything extra - a Condition, a Principal, NotAction - belongs to
         whoever put it there, so the caller leaves the policy alone rather
         than rewriting it into the managed shape and dropping what it carried.
+
+        Shape is evidence too. This action only ever writes Action and the
+        resource element as sorted lists, and IAM hands a document back as
+        its author wrote it rather than normalising it, so a bare string
+        under this sid came from somebody else.
         """
         scope = cls.scope_keys.intersection(statement)
         return (
             statement.get('Sid') == sid
             and statement.get('Effect') == 'Deny'
-            and isinstance(statement.get('Action'), (str, list))
+            and isinstance(statement.get('Action'), list)
             and len(scope) == 1
+            and all(isinstance(statement[k], list) for k in scope)
             and set(statement) == cls.managed_statement_keys | scope
         )
 
@@ -1733,11 +1735,8 @@ class PolicyDenyPermissions(BaseAction):
         The result is compared against the statement already in the document
         to decide whether to write a new version, so an unordered config value
         must not read as a change. A managed policy keeps only five versions.
-
-        A scalar becomes a one-element list, because IAM accepts
-        ``"Resource": "*"`` as readily as ``["*"]`` and they mean the same.
         """
-        return {k: sorted(set(cls.as_list(v)))
+        return {k: sorted(set(v))
                 for k, v in element.items() if k in cls.scope_keys}
 
     @classmethod
@@ -1780,7 +1779,7 @@ class PolicyDenyPermissions(BaseAction):
                 f"{resource_scope}")
         if merge:
             deny_actions = set(deny_actions).union(
-                *(cls.as_list(s['Action']) for s in managed))
+                *(s['Action'] for s in managed))
         wanted = {
             'Sid': sid,
             'Effect': 'Deny',
@@ -1926,6 +1925,12 @@ class PolicyDenyPermissions(BaseAction):
             # rollback point for nothing.
             if self.version_quota not in str(e):
                 raise
+            if not self.data.get('prune-versions'):
+                self.log.warning(
+                    f"{resource['Arn']} is at the five version cap. Set "
+                    "prune-versions: true to delete its oldest version and "
+                    "retry, or free a slot yourself")
+                return
             self.prune_versions(client, resource['Arn'])
             self.write_version(client, resource['Arn'], new_document)
 

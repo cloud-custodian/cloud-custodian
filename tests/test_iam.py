@@ -2272,20 +2272,17 @@ def test_apply_deny_statement_refuses_a_statement_it_did_not_write():
         PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
 
 
-def test_apply_deny_statement_accepts_a_scalar_action():
-    # IAM hands the document back in whatever shape its author wrote, and
-    # terraform's jsonencode and the console both write a bare string for a
-    # single action. It carries nothing a list would not, so canonicalise it
-    # rather than read it as someone else's statement.
+def test_apply_deny_statement_refuses_a_scalar_action():
+    # This action only ever writes sorted lists, and IAM hands a document
+    # back as its author wrote it, so a bare string under our sid is
+    # somebody else's statement however much the rest of it looks like ours.
     statements = [{
         'Sid': DENY_SID, 'Effect': 'Deny',
         'Action': 'kms:Decrypt', 'Resource': ['*']}]
 
-    statements, changed = PolicyDenyPermissions.apply_deny_statement(
-        statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
-
-    assert changed is True
-    assert statements == [deny_stmt(['kms:Decrypt', 's3:GetObject'])]
+    with pytest.raises(ValueError, match='was not written by this action'):
+        PolicyDenyPermissions.apply_deny_statement(
+            statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
 
 
 def test_apply_deny_statement_refuses_an_allow_with_its_sid():
@@ -2297,23 +2294,17 @@ def test_apply_deny_statement_refuses_an_allow_with_its_sid():
         PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
 
 
-def test_apply_deny_statement_accepts_a_scalar_scope():
+def test_apply_deny_statement_refuses_a_scalar_scope():
     # Terraform's jsonencode and the IAM console both write Resource as a
-    # bare string. It means the same as ["*"], so merging must not read it as
-    # a scope change and refuse the policy on every run from then on.
+    # bare string, and this action never does. "*" and ["*"] mean the same
+    # thing to IAM, but the statement is still not ours to rewrite.
     statements = [{
         'Sid': DENY_SID, 'Effect': 'Deny',
         'Action': ['kms:Decrypt'], 'Resource': '*'}]
 
-    statements, changed = PolicyDenyPermissions.apply_deny_statement(
-        statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID, merge=True)
-
-    # one rewrite into the canonical shape, and stable from there
-    assert changed is True
-    assert statements == [deny_stmt(['kms:Decrypt'])]
-    _, changed = PolicyDenyPermissions.apply_deny_statement(
-        statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID, merge=True)
-    assert changed is False
+    with pytest.raises(ValueError, match='was not written by this action'):
+        PolicyDenyPermissions.apply_deny_statement(
+            statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID, merge=True)
 
 
 def test_apply_deny_statement_refuses_a_scope_change_while_merging():
@@ -2477,13 +2468,33 @@ def test_deny_permissions_skips_when_already_applied(test):
     client.list_policy_versions.assert_not_called()
 
 
+def test_deny_permissions_skips_at_the_version_cap_without_prune(test, caplog):
+    # Freeing a slot means deleting a version someone may be keeping to roll
+    # back to. Appending a Deny should not do that on its own, so leave the
+    # policy alone and say why.
+    resource = make_resource()
+    client = make_client(version_count=5, at_cap=True)
+
+    with caplog.at_level(logging.WARNING):
+        run_action(
+            test,
+            {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
+            resource, client)
+
+    client.delete_policy_version.assert_not_called()
+    assert client.create_policy_version.call_count == 1
+    assert 'five version cap' in caplog.text
+
+
 def test_deny_permissions_prunes_oldest_non_default_at_cap(test):
     resource = make_resource()
     client = make_client(version_count=5, at_cap=True)
 
     run_action(
         test,
-        {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
+        {'type': 'deny-permissions',
+         'actions': ['kms:Decrypt'],
+         'prune-versions': True},
         resource, client)
 
     # v5 is the default and cannot go; v4 is the oldest of the rest by CreateDate
