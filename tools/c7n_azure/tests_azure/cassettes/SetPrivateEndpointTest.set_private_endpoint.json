@@ -1,332 +1,347 @@
 {
-    "version": 1,
     "interactions": [
         {
             "request": {
-                "method": "GET",
-                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.KeyVault/vaults?api-version=2025-05-01",
                 "body": null,
-                "headers": {}
+                "headers": {},
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.KeyVault/vaults?api-version=2025-05-01"
             },
             "response": {
-                "status": {
-                    "code": 200,
-                    "message": "OK"
-                },
-                "headers": {
-                    "content-length": [
-                        "2442"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ],
-                    "date": [
-                        "Thu, 03 Dec 2026 23:34:16 GMT"
-                    ]
-                },
                 "body": {
                     "data": {
                         "value": [
                             {
-                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.KeyVault/vaults/ccpekv642777290340",
-                                "name": "ccpekv642777290340",
-                                "type": "Microsoft.KeyVault/vaults",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.KeyVault/vaults/ccpekv987110100880",
                                 "location": "southcentralus",
-                                "tags": {
-                                    "c7n-test": "private-endpoint"
-                                },
-                                "systemData": {
-                                    "createdBy": "user@example.com",
-                                    "createdByType": "User",
-                                    "createdAt": "2026-12-03T23:31:00.224Z",
-                                    "lastModifiedBy": "user@example.com",
-                                    "lastModifiedByType": "User",
-                                    "lastModifiedAt": "2026-12-03T23:31:00.224Z"
-                                },
+                                "name": "ccpekv987110100880",
                                 "properties": {
+                                    "accessPolicies": [],
+                                    "enableRbacAuthorization": true,
+                                    "enableSoftDelete": true,
+                                    "enabledForDeployment": false,
+                                    "privateEndpointConnections": [
+                                        {
+                                            "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.KeyVault/vaults/ccpekv987110100880/privateEndpointConnections/c7n",
+                                            "properties": {
+                                                "privateEndpoint": {
+                                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-existing"
+                                                },
+                                                "privateLinkServiceConnectionState": {
+                                                    "actionsRequired": "None",
+                                                    "status": "Approved"
+                                                },
+                                                "provisioningState": "Succeeded"
+                                            }
+                                        }
+                                    ],
+                                    "provisioningState": "Succeeded",
+                                    "publicNetworkAccess": "Enabled",
                                     "sku": {
                                         "family": "A",
                                         "name": "Standard"
                                     },
                                     "tenantId": "00000000-0000-0000-0000-000000000003",
-                                    "privateEndpointConnections": [
-                                        {
-                                            "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.KeyVault/vaults/ccpekv642777290340/privateEndpointConnections/c7n",
-                                            "properties": {
-                                                "provisioningState": "Succeeded",
-                                                "privateEndpoint": {
-                                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-existing"
-                                                },
-                                                "privateLinkServiceConnectionState": {
-                                                    "status": "Approved",
-                                                    "actionsRequired": "None"
-                                                }
-                                            }
-                                        },
-                                        {
-                                            "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.KeyVault/vaults/ccpekv642777290340/privateEndpointConnections/c7n.2",
-                                            "properties": {
-                                                "provisioningState": "Succeeded",
-                                                "privateEndpoint": {
-                                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault"
-                                                },
-                                                "privateLinkServiceConnectionState": {
-                                                    "status": "Approved",
-                                                    "actionsRequired": "None"
-                                                }
-                                            }
-                                        }
-                                    ],
-                                    "accessPolicies": [],
-                                    "enabledForDeployment": false,
-                                    "enableSoftDelete": true,
-                                    "enableRbacAuthorization": true,
-                                    "vaultUri": "https://ccpekv642777290340.vault.azure.net/",
-                                    "provisioningState": "Succeeded",
-                                    "publicNetworkAccess": "Enabled"
-                                }
+                                    "vaultUri": "https://ccpekv987110100880.vault.azure.net/"
+                                },
+                                "systemData": {
+                                    "createdAt": "2026-12-04T00:26:31.214Z",
+                                    "createdBy": "user@example.com",
+                                    "createdByType": "User",
+                                    "lastModifiedAt": "2026-12-04T00:26:31.214Z",
+                                    "lastModifiedBy": "user@example.com",
+                                    "lastModifiedByType": "User"
+                                },
+                                "tags": {
+                                    "c7n-test": "private-endpoint"
+                                },
+                                "type": "Microsoft.KeyVault/vaults"
                             }
                         ]
                     }
-                }
-            }
-        },
-        {
-            "request": {
-                "method": "GET",
-                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/virtualNetworks/c7n-pe-vnet?api-version=2024-05-01",
-                "body": null,
-                "headers": {}
-            },
-            "response": {
-                "status": {
-                    "code": 200,
-                    "message": "OK"
                 },
                 "headers": {
                     "content-length": [
-                        "2025"
+                        "1421"
                     ],
                     "content-type": [
                         "application/json; charset=utf-8"
                     ],
                     "date": [
-                        "Thu, 03 Dec 2026 23:34:18 GMT"
+                        "Fri, 04 Dec 2026 00:30:44 GMT"
                     ]
                 },
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                }
+            }
+        },
+        {
+            "request": {
+                "body": null,
+                "headers": {},
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/virtualNetworks/c7n-pe-vnet?api-version=2024-05-01"
+            },
+            "response": {
                 "body": {
                     "data": {
-                        "name": "c7n-pe-vnet",
+                        "etag": "W/\"597f8e71-f4bd-4b23-8adf-d8647d40e2aa\"",
                         "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/virtualNetworks/c7n-pe-vnet",
-                        "etag": "W/\"180a2038-9100-44d7-b0e0-13dad3d915ca\"",
-                        "type": "Microsoft.Network/virtualNetworks",
                         "location": "southcentralus",
-                        "tags": {
-                            "c7n-test": "private-endpoint"
-                        },
+                        "name": "c7n-pe-vnet",
                         "properties": {
-                            "provisioningState": "Succeeded",
-                            "resourceGuid": "1f57c9a3-8333-4f11-a3c0-2bcdd87a1e86",
                             "addressSpace": {
                                 "addressPrefixes": [
                                     "10.42.0.0/16"
                                 ]
                             },
+                            "enableDdosProtection": false,
                             "privateEndpointVNetPolicies": "Disabled",
+                            "provisioningState": "Succeeded",
+                            "resourceGuid": "35da7d88-3bd9-4d4f-a01e-c7a19fd91bf9",
                             "subnets": [
                                 {
-                                    "name": "endpoints",
+                                    "etag": "W/\"597f8e71-f4bd-4b23-8adf-d8647d40e2aa\"",
                                     "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/virtualNetworks/c7n-pe-vnet/subnets/endpoints",
-                                    "etag": "W/\"180a2038-9100-44d7-b0e0-13dad3d915ca\"",
+                                    "name": "endpoints",
                                     "properties": {
-                                        "provisioningState": "Succeeded",
                                         "addressPrefix": "10.42.0.0/24",
+                                        "delegations": [],
                                         "ipConfigurations": [
                                             {
-                                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_PRIVATE-ENDPOINT/providers/Microsoft.Network/networkInterfaces/C7N-PE-EXISTING.NIC.2C6CEF5E-E543-42E7-9B51-3D3B3944B892/ipConfigurations/PRIVATEENDPOINTIPCONFIG.EE228409-0998-4BB2-8E71-7A690BE36342"
-                                            },
-                                            {
-                                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_PRIVATE-ENDPOINT/providers/Microsoft.Network/networkInterfaces/C7N-PE-KEYVAULT.NIC.E1D2A337-BF77-4356-87C1-70AF320F9C01/ipConfigurations/PRIVATEENDPOINTIPCONFIG.2BE3ACCD-F018-43BF-9585-FC649291C933"
+                                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_PRIVATE-ENDPOINT/providers/Microsoft.Network/networkInterfaces/C7N-PE-EXISTING.NIC.227368ED-EF1B-4A0C-82EC-2A671F1870A4/ipConfigurations/PRIVATEENDPOINTIPCONFIG.EBEEE2EB-CDB8-4761-984F-39643EA49646"
                                             }
                                         ],
+                                        "privateEndpointNetworkPolicies": "Disabled",
                                         "privateEndpoints": [
                                             {
                                                 "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_PRIVATE-ENDPOINT/providers/Microsoft.Network/privateEndpoints/C7N-PE-EXISTING"
-                                            },
-                                            {
-                                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_PRIVATE-ENDPOINT/providers/Microsoft.Network/privateEndpoints/C7N-PE-KEYVAULT"
                                             }
                                         ],
-                                        "delegations": [],
-                                        "purpose": "PrivateEndpoints",
-                                        "privateEndpointNetworkPolicies": "Disabled",
-                                        "privateLinkServiceNetworkPolicies": "Enabled"
+                                        "privateLinkServiceNetworkPolicies": "Enabled",
+                                        "provisioningState": "Succeeded",
+                                        "purpose": "PrivateEndpoints"
                                     },
                                     "type": "Microsoft.Network/virtualNetworks/subnets"
                                 }
                             ],
-                            "virtualNetworkPeerings": [],
-                            "enableDdosProtection": false
-                        }
+                            "virtualNetworkPeerings": []
+                        },
+                        "tags": {
+                            "c7n-test": "private-endpoint"
+                        },
+                        "type": "Microsoft.Network/virtualNetworks"
                     }
+                },
+                "headers": {
+                    "content-length": [
+                        "1587"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Fri, 04 Dec 2026 00:30:47 GMT"
+                    ]
+                },
+                "status": {
+                    "code": 200,
+                    "message": "OK"
                 }
             }
         },
         {
             "request": {
-                "method": "PUT",
-                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault?api-version=2024-05-01",
                 "body": "mock_body",
-                "headers": {}
+                "headers": {},
+                "method": "PUT",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault?api-version=2024-05-01"
             },
             "response": {
-                "status": {
-                    "code": 200,
-                    "message": "OK"
-                },
-                "headers": {
-                    "date": [
-                        "Thu, 03 Dec 2026 23:34:18 GMT"
-                    ],
-                    "azure-asyncoperation": [
-                        "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/2d5c1227-f53d-4dd6-99d2-0e4b4a55a7e1?api-version=2024-05-01&t=639319376592280497&c=redacted&s=redacted&h=redacted"
-                    ],
-                    "content-length": [
-                        "1742"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ]
-                },
                 "body": {
                     "data": {
-                        "name": "c7n-pe-keyvault",
+                        "etag": "W/\"735978c4-08a1-4370-b723-1dc61876dedc\"",
                         "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault",
-                        "etag": "W/\"a9585265-88cf-4440-b2ec-a64117f1d64d\"",
-                        "type": "Microsoft.Network/privateEndpoints",
                         "location": "southcentralus",
+                        "name": "c7n-pe-keyvault",
                         "properties": {
-                            "provisioningState": "Succeeded",
-                            "resourceGuid": "4100427b-e882-4554-bc9e-adfd8909e5eb",
+                            "customDnsConfigs": [],
+                            "customNetworkInterfaceName": "",
+                            "ipConfigurations": [],
+                            "isIPv6EnabledPrivateEndpoint": false,
+                            "manualPrivateLinkServiceConnections": [],
+                            "networkInterfaces": [
+                                {
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/networkInterfaces/c7n-pe-keyvault.nic.1ec62c5f-ca73-4bed-9e64-683c816b4f75"
+                                }
+                            ],
                             "privateLinkServiceConnections": [
                                 {
-                                    "name": "c7n",
+                                    "etag": "W/\"735978c4-08a1-4370-b723-1dc61876dedc\"",
                                     "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateLinkServiceConnections/c7n",
-                                    "etag": "W/\"a9585265-88cf-4440-b2ec-a64117f1d64d\"",
+                                    "name": "c7n",
                                     "properties": {
-                                        "provisioningState": "Succeeded",
-                                        "privateLinkServiceId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.KeyVault/vaults/ccpekv642777290340",
                                         "groupIds": [
                                             "vault"
                                         ],
                                         "privateLinkServiceConnectionState": {
-                                            "status": "Approved",
-                                            "description": "",
-                                            "actionsRequired": "None"
-                                        }
+                                            "actionsRequired": "None",
+                                            "description": "Auto Approved",
+                                            "status": "Approved"
+                                        },
+                                        "privateLinkServiceId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.KeyVault/vaults/ccpekv987110100880",
+                                        "provisioningState": "Succeeded"
                                     },
                                     "type": "Microsoft.Network/privateEndpoints/privateLinkServiceConnections"
                                 }
                             ],
-                            "manualPrivateLinkServiceConnections": [],
-                            "customNetworkInterfaceName": "",
+                            "provisioningState": "Updating",
+                            "resourceGuid": "39dd54f7-2a26-466c-8bd9-bca56ae9b5f4",
                             "subnet": {
                                 "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/virtualNetworks/c7n-pe-vnet/subnets/endpoints"
-                            },
-                            "ipConfigurations": [],
-                            "networkInterfaces": [
-                                {
-                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/networkInterfaces/c7n-pe-keyvault.nic.e1d2a337-bf77-4356-87c1-70af320f9c01"
-                                }
-                            ],
-                            "customDnsConfigs": [
-                                {
-                                    "fqdn": "ccpekv642777290340.vault.azure.net",
-                                    "ipAddresses": [
-                                        "10.42.0.5"
-                                    ]
-                                }
-                            ],
-                            "isIPv6EnabledPrivateEndpoint": false
-                        }
+                            }
+                        },
+                        "type": "Microsoft.Network/privateEndpoints"
                     }
+                },
+                "headers": {
+                    "azure-asyncoperation": [
+                        "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/6b2d101c-29b0-4a9e-ae05-29f0fc22be2f?api-version=2024-05-01&t=639319410496247049&c=redacted&s=redacted&h=redacted"
+                    ],
+                    "content-length": [
+                        "1681"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Fri, 04 Dec 2026 00:30:48 GMT"
+                    ]
+                },
+                "status": {
+                    "code": 201,
+                    "message": "Created"
                 }
             }
         },
         {
             "request": {
-                "method": "PUT",
-                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default?api-version=2024-05-01",
                 "body": "mock_body",
-                "headers": {}
+                "headers": {},
+                "method": "PUT",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default?api-version=2024-05-01"
             },
             "response": {
-                "status": {
-                    "code": 201,
-                    "message": "Created"
+                "body": {
+                    "data": {
+                        "etag": "W/\"72f54c22-c5ae-4bff-b0c0-17d7c969b996\"",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default",
+                        "name": "default",
+                        "properties": {
+                            "privateDnsZoneConfigs": [
+                                {
+                                    "etag": "W/\"72f54c22-c5ae-4bff-b0c0-17d7c969b996\"",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default/privateDnsZoneConfigs/privatelink-vaultcore-azure-net",
+                                    "name": "privatelink-vaultcore-azure-net",
+                                    "properties": {
+                                        "privateDnsZoneId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net",
+                                        "provisioningState": "Updating",
+                                        "recordSets": [
+                                            {
+                                                "fqdn": "ccpekv987110100880.privatelink.vaultcore.azure.net",
+                                                "ipAddresses": [
+                                                    "10.42.0.5"
+                                                ],
+                                                "provisioningState": "Updating",
+                                                "recordSetName": "ccpekv987110100880",
+                                                "recordType": "A",
+                                                "ttl": 10
+                                            }
+                                        ]
+                                    },
+                                    "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups/privateDnsZoneConfigs"
+                                }
+                            ],
+                            "provisioningState": "Updating"
+                        },
+                        "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups"
+                    }
                 },
                 "headers": {
-                    "date": [
-                        "Thu, 03 Dec 2026 23:34:21 GMT"
-                    ],
                     "azure-asyncoperation": [
-                        "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/153d3dd2-1001-4228-ada4-1bc2e51e6b3d?api-version=2024-05-01&t=639319376620354567&c=redacted&s=redacted&h=redacted"
+                        "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/25ad636f-0c4f-4ad6-832a-ed39173279e7?api-version=2024-05-01&t=639319410824168705&c=redacted&s=redacted&h=redacted"
                     ],
                     "content-length": [
                         "1246"
                     ],
                     "content-type": [
                         "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Fri, 04 Dec 2026 00:31:21 GMT"
                     ]
                 },
-                "body": {
-                    "data": {
-                        "name": "default",
-                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default",
-                        "etag": "W/\"407c612f-a6b2-4455-934c-6d193ad03a17\"",
-                        "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
-                        "properties": {
-                            "provisioningState": "Updating",
-                            "privateDnsZoneConfigs": [
-                                {
-                                    "name": "privatelink-vaultcore-azure-net",
-                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default/privateDnsZoneConfigs/privatelink-vaultcore-azure-net",
-                                    "etag": "W/\"407c612f-a6b2-4455-934c-6d193ad03a17\"",
-                                    "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups/privateDnsZoneConfigs",
-                                    "properties": {
-                                        "provisioningState": "Updating",
-                                        "privateDnsZoneId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net",
-                                        "recordSets": [
-                                            {
-                                                "recordType": "A",
-                                                "recordSetName": "ccpekv642777290340",
-                                                "fqdn": "ccpekv642777290340.privatelink.vaultcore.azure.net",
-                                                "ttl": 10,
-                                                "provisioningState": "Updating",
-                                                "ipAddresses": [
-                                                    "10.42.0.5"
-                                                ]
-                                            }
-                                        ]
-                                    }
-                                }
-                            ]
-                        }
-                    }
+                "status": {
+                    "code": 201,
+                    "message": ""
                 }
             }
         },
         {
             "request": {
-                "method": "GET",
-                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault?api-version=2024-05-01",
                 "body": null,
-                "headers": {}
+                "headers": {},
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault?api-version=2024-05-01"
             },
             "response": {
-                "status": {
-                    "code": 200,
-                    "message": ""
+                "body": {
+                    "data": {
+                        "etag": "W/\"57c3dc65-9932-4c1d-b515-f1dcfe2d19a9\"",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault",
+                        "location": "southcentralus",
+                        "name": "c7n-pe-keyvault",
+                        "properties": {
+                            "customDnsConfigs": [],
+                            "customNetworkInterfaceName": "",
+                            "ipConfigurations": [],
+                            "isIPv6EnabledPrivateEndpoint": false,
+                            "manualPrivateLinkServiceConnections": [],
+                            "networkInterfaces": [
+                                {
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/networkInterfaces/c7n-pe-keyvault.nic.1ec62c5f-ca73-4bed-9e64-683c816b4f75"
+                                }
+                            ],
+                            "privateLinkServiceConnections": [
+                                {
+                                    "etag": "W/\"57c3dc65-9932-4c1d-b515-f1dcfe2d19a9\"",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateLinkServiceConnections/c7n",
+                                    "name": "c7n",
+                                    "properties": {
+                                        "groupIds": [
+                                            "vault"
+                                        ],
+                                        "privateLinkServiceConnectionState": {
+                                            "actionsRequired": "None",
+                                            "description": "",
+                                            "status": "Approved"
+                                        },
+                                        "privateLinkServiceId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.KeyVault/vaults/ccpekv987110100880",
+                                        "provisioningState": "Succeeded"
+                                    },
+                                    "type": "Microsoft.Network/privateEndpoints/privateLinkServiceConnections"
+                                }
+                            ],
+                            "provisioningState": "Succeeded",
+                            "resourceGuid": "39dd54f7-2a26-466c-8bd9-bca56ae9b5f4",
+                            "subnet": {
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/virtualNetworks/c7n-pe-vnet/subnets/endpoints"
+                            }
+                        },
+                        "type": "Microsoft.Network/privateEndpoints"
+                    }
                 },
                 "headers": {
                     "content-length": [
@@ -335,123 +350,82 @@
                     "content-type": [
                         "application/json; charset=utf-8"
                     ],
-                    "etag": [
-                        "W/\"48587180-abe0-4b4f-a482-8ab212ef67af\""
-                    ],
                     "date": [
-                        "Thu, 03 Dec 2026 23:34:33 GMT"
+                        "Fri, 04 Dec 2026 00:31:33 GMT"
+                    ],
+                    "etag": [
+                        "W/\"57c3dc65-9932-4c1d-b515-f1dcfe2d19a9\""
                     ]
                 },
-                "body": {
-                    "data": {
-                        "name": "c7n-pe-keyvault",
-                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault",
-                        "etag": "W/\"48587180-abe0-4b4f-a482-8ab212ef67af\"",
-                        "type": "Microsoft.Network/privateEndpoints",
-                        "location": "southcentralus",
-                        "properties": {
-                            "provisioningState": "Succeeded",
-                            "resourceGuid": "4100427b-e882-4554-bc9e-adfd8909e5eb",
-                            "privateLinkServiceConnections": [
-                                {
-                                    "name": "c7n",
-                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateLinkServiceConnections/c7n",
-                                    "etag": "W/\"48587180-abe0-4b4f-a482-8ab212ef67af\"",
-                                    "properties": {
-                                        "provisioningState": "Succeeded",
-                                        "privateLinkServiceId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.KeyVault/vaults/ccpekv642777290340",
-                                        "groupIds": [
-                                            "vault"
-                                        ],
-                                        "privateLinkServiceConnectionState": {
-                                            "status": "Approved",
-                                            "description": "",
-                                            "actionsRequired": "None"
-                                        }
-                                    },
-                                    "type": "Microsoft.Network/privateEndpoints/privateLinkServiceConnections"
-                                }
-                            ],
-                            "manualPrivateLinkServiceConnections": [],
-                            "customNetworkInterfaceName": "",
-                            "subnet": {
-                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/virtualNetworks/c7n-pe-vnet/subnets/endpoints"
-                            },
-                            "ipConfigurations": [],
-                            "networkInterfaces": [
-                                {
-                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/networkInterfaces/c7n-pe-keyvault.nic.e1d2a337-bf77-4356-87c1-70af320f9c01"
-                                }
-                            ],
-                            "customDnsConfigs": [],
-                            "isIPv6EnabledPrivateEndpoint": false
-                        }
-                    }
+                "status": {
+                    "code": 200,
+                    "message": "OK"
                 }
             }
         },
         {
             "request": {
-                "method": "GET",
-                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default?api-version=2024-05-01",
                 "body": null,
-                "headers": {}
+                "headers": {},
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default?api-version=2024-05-01"
             },
             "response": {
-                "status": {
-                    "code": 200,
-                    "message": "OK"
+                "body": {
+                    "data": {
+                        "etag": "W/\"57c3dc65-9932-4c1d-b515-f1dcfe2d19a9\"",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default",
+                        "name": "default",
+                        "properties": {
+                            "privateDnsZoneConfigs": [
+                                {
+                                    "etag": "W/\"57c3dc65-9932-4c1d-b515-f1dcfe2d19a9\"",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default/privateDnsZoneConfigs/privatelink-vaultcore-azure-net",
+                                    "name": "privatelink-vaultcore-azure-net",
+                                    "properties": {
+                                        "privateDnsZoneId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net",
+                                        "provisioningState": "Succeeded",
+                                        "recordSets": [
+                                            {
+                                                "fqdn": "ccpekv987110100880.privatelink.vaultcore.azure.net",
+                                                "ipAddresses": [
+                                                    "10.42.0.5"
+                                                ],
+                                                "provisioningState": "Succeeded",
+                                                "recordSetName": "ccpekv987110100880",
+                                                "recordType": "A",
+                                                "ttl": 10
+                                            }
+                                        ]
+                                    },
+                                    "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups/privateDnsZoneConfigs"
+                                }
+                            ],
+                            "provisioningState": "Succeeded"
+                        },
+                        "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups"
+                    }
                 },
                 "headers": {
-                    "etag": [
-                        "W/\"48587180-abe0-4b4f-a482-8ab212ef67af\""
-                    ],
-                    "date": [
-                        "Thu, 03 Dec 2026 23:34:34 GMT"
-                    ],
                     "content-length": [
                         "1249"
                     ],
                     "content-type": [
                         "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Fri, 04 Dec 2026 00:31:34 GMT"
+                    ],
+                    "etag": [
+                        "W/\"57c3dc65-9932-4c1d-b515-f1dcfe2d19a9\""
                     ]
                 },
-                "body": {
-                    "data": {
-                        "name": "default",
-                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default",
-                        "etag": "W/\"48587180-abe0-4b4f-a482-8ab212ef67af\"",
-                        "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
-                        "properties": {
-                            "provisioningState": "Succeeded",
-                            "privateDnsZoneConfigs": [
-                                {
-                                    "name": "privatelink-vaultcore-azure-net",
-                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateEndpoints/c7n-pe-keyvault/privateDnsZoneGroups/default/privateDnsZoneConfigs/privatelink-vaultcore-azure-net",
-                                    "etag": "W/\"48587180-abe0-4b4f-a482-8ab212ef67af\"",
-                                    "type": "Microsoft.Network/privateEndpoints/privateDnsZoneGroups/privateDnsZoneConfigs",
-                                    "properties": {
-                                        "provisioningState": "Succeeded",
-                                        "privateDnsZoneId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_private-endpoint/providers/Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net",
-                                        "recordSets": [
-                                            {
-                                                "recordType": "A",
-                                                "recordSetName": "ccpekv642777290340",
-                                                "fqdn": "ccpekv642777290340.privatelink.vaultcore.azure.net",
-                                                "ttl": 10,
-                                                "provisioningState": "Succeeded",
-                                                "ipAddresses": [
-                                                    "10.42.0.5"
-                                                ]
-                                            }
-                                        ]
-                                    }
-                                }
-                            ]
-                        }
-                    }
+                "status": {
+                    "code": 200,
+                    "message": "OK"
                 }
             }
         }
-    ]
+    ],
+    "version": 1
 }

@@ -132,8 +132,14 @@ class SetPrivateEndpointAction(AzureBaseAction):
     """Create a private endpoint pointing at the matched resource.
 
     Name the subnet as ``vnet`` and ``subnet`` under ``network-resource-group``,
-    or as a full ``subnet-id`` when the vnet sits in another subscription. The
-    zone goes the same two ways, ``private-dns-zone`` or ``private-dns-zone-id``.
+    or as a full ``subnet-id`` if you have one to hand. The zone goes the same
+    two ways, ``private-dns-zone`` or ``private-dns-zone-id``. An endpoint has to
+    go in the same subscription as its virtual network, so a ``subnet-id``
+    pointing somewhere else is rejected.
+
+    ``name`` renames the endpoint, which only makes sense for a policy matching
+    one resource. Several resources under one name would each overwrite the
+    last, so that is rejected too.
 
     Each resource that supports this sets its own ``group_id``, so a policy only
     has to name the subnet. Set ``group-id`` yourself to reach a different
@@ -205,6 +211,8 @@ class SetPrivateEndpointAction(AzureBaseAction):
     permissions = (
         'Microsoft.Network/privateEndpoints/write',
         'Microsoft.Network/virtualNetworks/subnets/join/action',
+        # _prepare_processing reads the vnet to find the subnet's region.
+        'Microsoft.Network/virtualNetworks/read',
         # Only needed when private-dns-zone-id is set.
         'Microsoft.Network/privateEndpoints/privateDnsZoneGroups/write',
         'Microsoft.Network/privateDnsZones/join/action',
@@ -212,6 +220,17 @@ class SetPrivateEndpointAction(AzureBaseAction):
 
     # Subclasses name the target's private link sub-resource, e.g. 'vault'.
     group_id = None
+
+    def process(self, resources, event=None):
+        # Every resource would PUT the same endpoint name and replace the one
+        # before it, leaving only the last resource with an endpoint while the
+        # run still reports success for all of them.
+        if self.data.get('name') and len(resources) > 1:
+            raise PolicyExecutionError(
+                f"set-private-endpoint name applies to one resource, but "
+                f"{len(resources)} matched. Leave name out to get "
+                f"c7n-<resource>-<group id> for each of them.")
+        return super().process(resources, event)
 
     def validate(self):
         self._validate_id('subnet-id', 'microsoft.network', 'virtualnetworks', 'subnets')
@@ -270,18 +289,14 @@ class SetPrivateEndpointAction(AzureBaseAction):
                 f"{'/'.join((namespace,) + types)} resource id, got: {value}")
 
     def _network_id(self, *segments):
-        """Build a Microsoft.Network id under the subscription being run.
-
-        A private endpoint has to live in the same subscription as its virtual
-        network, which is the one c7n is pointed at, so the short form never
-        needs a subscription of its own.
-        """
-        return (f"/subscriptions/{self.manager.get_session().get_subscription_id()}"
+        """Build a Microsoft.Network id under the subscription being run."""
+        return (f"/subscriptions/{self.subscription_id}"
                 f"/resourceGroups/{self.data['network-resource-group']}"
                 f"/providers/Microsoft.Network/{'/'.join(segments)}")
 
     def _prepare_processing(self):
         self.client = self.manager.get_client('azure.mgmt.network.NetworkManagementClient')
+        self.subscription_id = self.manager.get_session().get_subscription_id()
 
         self.subnet_id = self.data.get('subnet-id') or self._network_id(
             'virtualNetworks', self.data['vnet'], 'subnets', self.data['subnet'])
@@ -290,10 +305,21 @@ class SetPrivateEndpointAction(AzureBaseAction):
             self.zone_id = self._network_id(
                 'privateDnsZones', self.data['private-dns-zone'])
 
+        subnet = parse_resource_id(self.subnet_id)
+        # "The private endpoint must be deployed in the same region and
+        # subscription as the virtual network." The client only reaches the
+        # subscription the policy runs against, so a subnet anywhere else would
+        # be looked for in the wrong one.
+        if (subnet.get('subscription') or '').lower() != self.subscription_id.lower():
+            raise PolicyExecutionError(
+                f"set-private-endpoint subnet-id is in subscription "
+                f"{subnet.get('subscription')}, but an endpoint goes in the same "
+                f"subscription as its virtual network, which is "
+                f"{self.subscription_id}")
+
         # The endpoint has to sit in the subnet's region and the subnet id does
         # not carry one. The subnet is fixed by the policy, so this is one
         # lookup per chunk of resources rather than one per resource.
-        subnet = parse_resource_id(self.subnet_id)
         self.location = self.client.virtual_networks.get(
             subnet['resource_group'], subnet['name']).location
 

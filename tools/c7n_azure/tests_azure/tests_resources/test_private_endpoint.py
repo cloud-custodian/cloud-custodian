@@ -98,12 +98,6 @@ class SetPrivateEndpointBodyTest(BaseTest):
             },
         }
 
-    def test_build_private_endpoint_uses_subnet_region(self) -> None:
-        # The endpoint must sit in the subnet's region, so the caller passes the
-        # vnet's location; the target's own region never reaches the body.
-        body = build_private_endpoint(VAULT_ID, SUBNET_ID, 'westus2', 'vault')
-        assert body['location'] == 'westus2'
-
     def test_build_dns_zone_group_body(self) -> None:
         # Azure rejects a config with no name of its own, even though the REST
         # sample omits it.
@@ -224,12 +218,12 @@ class SetPrivateEndpointActionSchemaTest(BaseTest):
             }, validate=True)
 
 
-class SetPrivateEndpointShortFormTest(BaseTest):
-    """vnet and subnet names instead of a full resource id.
+class SetPrivateEndpointResolutionTest(BaseTest):
+    """What the action works out before it writes anything.
 
-    A private endpoint has to live in the same subscription as its virtual
+    A private endpoint has to go in the same subscription as its virtual
     network, so the subscription in a full id can only ever be the one c7n is
-    pointed at and the short form loses nothing.
+    pointed at and the short form loses nothing by leaving it out.
     """
 
     def _action(self, **fields):
@@ -241,6 +235,13 @@ class SetPrivateEndpointShortFormTest(BaseTest):
             }, validate=True)
         return policy.resource_manager, policy.resource_manager.actions[0]
 
+    def _prepare(self, manager, action, location='southcentralus'):
+        with mock.patch.object(manager, 'get_client') as get_client, \
+                mock.patch.object(Session, 'get_subscription_id', return_value=SUB_ID):
+            get_client.return_value.virtual_networks.get.return_value.location = location
+            action._prepare_processing()
+        return get_client.return_value
+
     def test_short_form_resolves_to_the_full_ids(self) -> None:
         manager, action = self._action(**{
             'network-resource-group': 'net',
@@ -248,9 +249,7 @@ class SetPrivateEndpointShortFormTest(BaseTest):
             'subnet': 'endpoints',
             'private-dns-zone': 'privatelink.vaultcore.azure.net',
         })
-        with mock.patch.object(manager, 'get_client'), \
-                mock.patch.object(Session, 'get_subscription_id', return_value=SUB_ID):
-            action._prepare_processing()
+        self._prepare(manager, action)
         # Byte-for-byte what the long form spells out, which is why the recorded
         # cassettes replay against either.
         assert action.subnet_id == SUBNET_ID
@@ -261,16 +260,32 @@ class SetPrivateEndpointShortFormTest(BaseTest):
             'subnet-id': SUBNET_ID,
             'private-dns-zone-id': ZONE_ID,
         })
-        with mock.patch.object(manager, 'get_client'):
-            action._prepare_processing()
+        self._prepare(manager, action)
         assert action.subnet_id == SUBNET_ID
         assert action.zone_id == ZONE_ID
 
     def test_no_zone_leaves_it_unset(self) -> None:
         manager, action = self._action(**{'subnet-id': SUBNET_ID})
-        with mock.patch.object(manager, 'get_client'):
-            action._prepare_processing()
+        self._prepare(manager, action)
         assert action.zone_id is None
+
+    def test_location_is_read_from_the_vnet(self) -> None:
+        # The endpoint goes in the subnet's region, and the subnet id does not
+        # carry one, so this is the only place the region can come from. The
+        # target's own region never reaches the body.
+        manager, action = self._action(**{'subnet-id': SUBNET_ID})
+        client = self._prepare(manager, action, location='westus2')
+        assert action.location == 'westus2'
+        client.virtual_networks.get.assert_called_once_with('net', 'vnet1')
+
+    def test_subnet_in_another_subscription_is_rejected(self) -> None:
+        # The client only reaches the subscription the policy runs against, and
+        # Azure will not put an endpoint in a vnet outside it either.
+        elsewhere = SUBNET_ID.replace(SUB_ID, '11111111-1111-1111-1111-111111111111')
+        manager, action = self._action(**{'subnet-id': elsewhere})
+        with pytest.raises(PolicyExecutionError) as caught:
+            self._prepare(manager, action)
+        assert '11111111-1111-1111-1111-111111111111' in str(caught.value)
 
     @parameterized.expand([
         ('both_subnet_forms',
@@ -298,6 +313,30 @@ class SetPrivateEndpointShortFormTest(BaseTest):
                 'actions': [dict({'type': 'set-private-endpoint'}, **fields)],
             }, validate=True)
         assert expected in str(caught.value)
+
+
+class SetPrivateEndpointNameGuardTest(BaseTest):
+
+    def _resource(self, name: str) -> dict:
+        return {'id': f'{VAULT_ID}{name}', 'name': name, 'resourceGroup': 'app'}
+
+    def test_name_across_several_resources_is_rejected(self) -> None:
+        # Each would PUT the same endpoint and replace the one before it, so
+        # only the last keeps an endpoint while the run reports success for all.
+        with self.sign_out_patch():
+            policy = self.load_policy({
+                'name': 'test-azure-keyvault-private-endpoint',
+                'resource': 'azure.keyvault',
+                'actions': [{
+                    'type': 'set-private-endpoint',
+                    'subnet-id': SUBNET_ID,
+                    'name': 'shared-endpoint',
+                }],
+            }, validate=True)
+        action = policy.resource_manager.actions[0]
+        with pytest.raises(PolicyExecutionError) as caught:
+            action.process([self._resource('kv1'), self._resource('kv2')])
+        assert '2 matched' in str(caught.value)
 
 
 class PrivateEndpointTest(BaseTest):
