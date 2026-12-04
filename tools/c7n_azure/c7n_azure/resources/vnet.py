@@ -193,9 +193,12 @@ class SetFlowLog(AzureBaseAction):
             changed = True
         if 'retention' in self.data:
             retention = self.data['retention']
-            flow_log.retention_policy = RetentionPolicyParameters(
-                days=retention, enabled=retention != 0)
-            changed = True
+            retention_enabled = retention != 0
+            policy = flow_log.retention_policy
+            if policy is None or policy.days != retention or policy.enabled != retention_enabled:
+                flow_log.retention_policy = RetentionPolicyParameters(
+                    days=retention, enabled=retention_enabled)
+                changed = True
         elif 'min-retention' in self.data:
             min_retention = self.data['min-retention']
             policy = flow_log.retention_policy

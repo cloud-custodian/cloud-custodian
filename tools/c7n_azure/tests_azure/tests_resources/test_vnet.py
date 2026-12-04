@@ -281,7 +281,7 @@ class VnetSetFlowLogActionTest(BaseTest):
                 == before_analytics.traffic_analytics_interval)
         assert after.tags == before.tags
 
-    def _run_min_retention(self, action_data, flow_log):
+    def _run_set_flow_log(self, action_data, flow_log):
         with self.sign_out_patch():
             p = self.load_policy({
                 'name': 'test-azure-vnet',
@@ -359,7 +359,7 @@ class VnetSetFlowLogActionTest(BaseTest):
                         '/storageAccounts/cctestflowlogs'
                     ),
                 )
-                client = self._run_min_retention({'min-retention': 90}, flow_log)
+                client = self._run_set_flow_log({'min-retention': 90}, flow_log)
                 client.flow_logs.begin_create_or_update.assert_not_called()
 
     def test_set_flow_log_min_retention_updates_when_below_floor(self):
@@ -369,7 +369,7 @@ class VnetSetFlowLogActionTest(BaseTest):
         ):
             with self.subTest(policy=retention_policy):
                 flow_log = FlowLog(enabled=True, retention_policy=retention_policy)
-                client = self._run_min_retention({'min-retention': 90}, flow_log)
+                client = self._run_set_flow_log({'min-retention': 90}, flow_log)
                 client.flow_logs.begin_create_or_update.assert_called_once_with(
                     'NetworkWatcherRG', 'NetworkWatcher_southcentralus', 'c7n-vnet-fl', flow_log
                 )
@@ -381,7 +381,26 @@ class VnetSetFlowLogActionTest(BaseTest):
             enabled=False,
             retention_policy=RetentionPolicyParameters(days=365, enabled=True),
         )
-        client = self._run_min_retention({'enabled': True, 'min-retention': 90}, flow_log)
+        client = self._run_set_flow_log({'enabled': True, 'min-retention': 90}, flow_log)
         client.flow_logs.begin_create_or_update.assert_called_once()
         assert flow_log.enabled is True
         assert flow_log.retention_policy.days == 365
+
+    def test_set_flow_log_retention_skips_when_already_matching(self):
+        for retention, policy in (
+            (90, RetentionPolicyParameters(days=90, enabled=True)),
+            (0, RetentionPolicyParameters(days=0, enabled=False)),
+        ):
+            with self.subTest(retention=retention):
+                flow_log = FlowLog(enabled=True, retention_policy=policy)
+                client = self._run_set_flow_log({'retention': retention}, flow_log)
+                client.flow_logs.begin_create_or_update.assert_not_called()
+
+        flow_log = FlowLog(
+            enabled=True,
+            retention_policy=RetentionPolicyParameters(days=90, enabled=False),
+        )
+        client = self._run_set_flow_log({'retention': 90}, flow_log)
+        client.flow_logs.begin_create_or_update.assert_called_once()
+        assert flow_log.retention_policy.days == 90
+        assert flow_log.retention_policy.enabled is True
