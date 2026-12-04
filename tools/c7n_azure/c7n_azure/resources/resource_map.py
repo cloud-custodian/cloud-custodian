@@ -91,6 +91,7 @@ ResourceMap = {
     "azure.postgresql-database": "c7n_azure.resources.postgresql_database.PostgresqlDatabase",
     "azure.postgresql-server": "c7n_azure.resources.postgresql_server.PostgresqlServer",
     "azure.private-dns-zone": "c7n_azure.resources.private_dns_zone.PrivateDnsZone",
+    "azure.private-endpoint": "c7n_azure.resources.private_endpoint.PrivateEndpoint",
     "azure.private-record-set": "c7n_azure.resources.private_record_set.PrivateRecordSet",
     "azure.publicip": "c7n_azure.resources.public_ip.PublicIPAddress",
     "azure.recordset": "c7n_azure.resources.record_set.RecordSet",
