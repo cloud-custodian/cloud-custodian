@@ -3630,6 +3630,35 @@ class CrossAccountChecker(TestCase):
         s_no_match = {"Action": "iam:ListUsers", "Effect": "Allow", "Principal": "*"}
         self.assertFalse(checker.handle_action(s_no_match))
 
+    def test_handle_action_not_action(self):
+        """A NotAction statement covers every checked action it doesn't list."""
+        checker = PolicyChecker({"check_actions": ["s3:GetObject", "s3:PutObject"]})
+
+        # None of the checked actions are excluded
+        s_other = {"NotAction": "s3:DeleteBucket", "Effect": "Allow", "Principal": "*"}
+        self.assertTrue(checker.handle_action(s_other))
+
+        # One checked action is excluded, the other is still granted
+        s_partial = {"NotAction": ["s3:Get*"], "Effect": "Allow", "Principal": "*"}
+        self.assertTrue(checker.handle_action(s_partial))
+
+        # Every checked action is excluded
+        s_all = {"NotAction": ["s3:GetObject", "s3:Put*"],
+                 "Effect": "Allow", "Principal": "*"}
+        self.assertFalse(checker.handle_action(s_all))
+
+        policy = {
+            "Version": "2012-10-17",
+            "Statement": [
+                dict(s_other, Sid="AllowAllButDeleteBucket"),
+                dict(s_all, Sid="AllowAllButGetAndPut"),
+                {"Sid": "DenyAllButGet", "Effect": "Deny", "Principal": "*",
+                 "NotAction": "s3:GetObject", "Resource": "*"},
+            ]
+        }
+        violations = checker.check(policy)
+        self.assertEqual([v["Sid"] for v in violations], ["AllowAllButDeleteBucket"])
+
     def test_handle_principal_empty(self):
         """Test handle_principal() with an empty/None Principal value."""
         checker = PolicyChecker({"allowed_accounts": {"123456789012"}})
