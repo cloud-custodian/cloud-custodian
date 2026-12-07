@@ -6,7 +6,7 @@ from c7n_azure.actions.base import AzureBaseAction
 from c7n_azure.provider import resources
 from c7n_azure.query import QueryResourceManager, QueryMeta, TypeInfo
 
-from c7n.exceptions import PolicyValidationError
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.utils import type_schema
 
 
@@ -67,6 +67,10 @@ class DefenderPricingSetTierAction(AzureBaseAction):
     Azure replaces the whole pricing on update, so the action reads the
     current pricing first and writes it back with only the requested fields
     changed.
+
+    Azure can apply the tier but fail to enable one of the plan's extensions,
+    such as when a role assignment fails. The action treats that as a failure
+    and names the extensions in the error.
 
     The caller needs ``Microsoft.Security/pricings/read`` and
     ``Microsoft.Security/pricings/write`` on the subscription.
@@ -189,7 +193,18 @@ class DefenderPricingSetTierAction(AzureBaseAction):
                     current.additional_extension_properties = ext['additionalExtensionProperties']
             pricing.extensions = list(extensions.values())
 
-        self.client.pricings.update(self.scope_id, resource['name'], pricing)
+        updated = self.client.pricings.update(self.scope_id, resource['name'], pricing)
+        # Azure can accept the update but fail to enable an extension, including
+        # ones the plan turns on by default, and reports it only in the response
+        failed = [
+            e for e in updated.extensions or []
+            if e.operation_status and e.operation_status.code == 'Failed'
+        ]
+        if failed:
+            details = '; '.join(f"{e.name}: {e.operation_status.message}" for e in failed)
+            raise PolicyExecutionError(
+                f"Set pricing tier to '{self.data['pricing-tier']}' but "
+                f"extensions failed: {details}")
         return f"Set pricing tier to '{self.data['pricing-tier']}'"
 
 
