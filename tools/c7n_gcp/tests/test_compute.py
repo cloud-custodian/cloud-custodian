@@ -473,6 +473,28 @@ class DiskTest(BaseTest):
         result = rec_filter.match_resources(recommends_with_none, resources)
         assert result == []
 
+    def test_recommend_disk_several_recommendations(self):
+        """A resource several recommendations name is returned once, with all of them."""
+        factory = self.replay_flight_data('disk-recommend', project_id='cloud-custodian')
+        p = self.load_policy({
+            'name': 'disk-recommend-several',
+            'resource': 'gcp.disk',
+            'filters': [{'type': 'recommend',
+                         'id': 'google.compute.disk.IdleResourceRecommender'}]},
+            session_factory=factory)
+        rec_filter = p.resource_manager.filters[0]
+        link = "https://www.googleapis.com/compute/v1/projects/p/zones/z/disks/disk-1"
+        rid = "//compute.googleapis.com/projects/p/zones/z/disks/disk-1"
+        recommends = [
+            {"name": name,
+             "content": {"operationGroups": [{"operations": [{"resource": rid}]}]}}
+            for name in ("rec-1", "rec-2")
+        ]
+        resources = [{"name": "disk-1", "selfLink": link}]
+        result = rec_filter.match_resources(recommends, resources)
+        assert len(result) == 1
+        assert [rec["name"] for rec in result[0]["c7n:recommend"]] == ["rec-1", "rec-2"]
+
     def test_disk_snapshots_filter(self):
         factory = self.replay_flight_data('disk-snapshots-filter', project_id='cloud-custodian')
         p = self.load_policy(
@@ -799,6 +821,24 @@ class ImageTest(BaseTest):
                 'gcp:compute::cloud-custodian:image/image-1'
             ],
         )
+
+    def test_recommend_image_prefix_names(self):
+        # Each image matches only its own recommendation, not one for an image
+        # whose name is a prefix of its own, and is returned once.
+        factory = self.replay_flight_data(
+            'image-recommend-prefix-names', project_id='cloud-custodian')
+        p = self.load_policy(
+            {'name': 'idle-images',
+             'resource': 'gcp.image',
+             'filters': [{'type': 'recommend',
+                          'id': 'google.compute.image.IdleResourceRecommender'}]},
+            session_factory=factory)
+        resources = p.run()
+        assert sorted(r['name'] for r in resources) == [
+            'app-image', 'app-image-arm', 'base-image']
+        for r in resources:
+            assert [rec['content']['overview']['resourceName']
+                    for rec in r['c7n:recommend']] == [r['name']]
 
     def test_label_image(self):
         project_id = self.project_id

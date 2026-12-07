@@ -1,0 +1,40 @@
+{
+  "headers": {},
+  "body": {
+    "items": [
+      {
+        "kind": "compute#image",
+        "id": "1111111111111111110",
+        "name": "app-image",
+        "status": "READY",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/cloud-custodian/global/images/app-image",
+        "labelFingerprint": "xxxxxxxxxxxx"
+      },
+      {
+        "kind": "compute#image",
+        "id": "1111111111111111111",
+        "name": "app-image-arm",
+        "status": "READY",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/cloud-custodian/global/images/app-image-arm",
+        "labelFingerprint": "xxxxxxxxxxxx"
+      },
+      {
+        "kind": "compute#image",
+        "id": "1111111111111111112",
+        "name": "base-image",
+        "status": "READY",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/cloud-custodian/global/images/base-image",
+        "labelFingerprint": "xxxxxxxxxxxx"
+      },
+      {
+        "kind": "compute#image",
+        "id": "1111111111111111113",
+        "name": "base-image-arm",
+        "status": "READY",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/cloud-custodian/global/images/base-image-arm",
+        "labelFingerprint": "xxxxxxxxxxxx"
+      }
+    ],
+    "selfLink": "https://www.googleapis.com/compute/v1/projects/cloud-custodian/global/images"
+  }
+}
