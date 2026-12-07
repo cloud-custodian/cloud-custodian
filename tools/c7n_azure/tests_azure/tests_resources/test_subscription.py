@@ -602,3 +602,31 @@ class SubscriptionCreateBastionHostTest(BaseTest):
             ('AzureBastionSubnet', '10.0.0.0/26')]
         with pytest.raises(ResourceNotFoundError):
             client.public_ip_addresses.get(group, f'{self.host_name}-pip')
+
+    @arm_template('subscription-bastion-host-existing-host.json')
+    @strict_cassette('create-bastion-host-existing-host')
+    def test_skips_existing_host(self):
+        group = 'test_subscription-bastion-host-existing-host'
+        other_network = 'cctest-bastion-other-vnet'
+        client = self.session.client('azure.mgmt.network.NetworkManagementClient')
+        before = client.bastion_hosts.get(group, self.host_name)
+        assert before.sku.name == 'Basic'
+        assert before.tags == {'cctest': 'existing'}
+
+        resources = self._bastion_policy(
+            sku={'name': 'Standard'}, tags={'cctest': 'bastion'},
+            **{
+                'resource-group': group,
+                'scale-units': 3,
+                'virtual-network': {**self.virtual_network, 'name': other_network},
+            }).run()
+
+        after = client.bastion_hosts.get(group, self.host_name)
+        assert len(resources) == 1
+        assert after.sku.name == 'Basic'
+        assert after.tags == {'cctest': 'existing'}
+        assert after.etag == before.etag
+        with pytest.raises(ResourceNotFoundError):
+            client.virtual_networks.get(group, other_network)
+        with pytest.raises(ResourceNotFoundError):
+            client.public_ip_addresses.get(group, f'{self.host_name}-pip')

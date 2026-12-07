@@ -349,13 +349,12 @@ class SetActivityLogAlert(BaseAction):
 
 @Subscription.action_registry.register('create-bastion-host')
 class CreateBastionHost(BaseAction):
-    """Create or update an Azure Bastion host in the subscription.
+    """Create an Azure Bastion host in the subscription.
 
     Runs against the subscription rather than an ``azure.bastion-host``, so it
     can remediate a subscription that has no Bastion host at all. The host is
     identified by ``resource-group`` and ``name``. If that host already exists
-    it is replaced as a whole: its tags, scale units, and any other settings
-    the policy doesn't set go back to their Azure defaults.
+    the action leaves it, and its network resources, untouched.
 
     - ``name``: the Bastion host's name.
     - ``resource-group``: the resource group for the host, and for any network
@@ -543,7 +542,11 @@ class CreateBastionHost(BaseAction):
                 group, network_name, self.virtual_network_body()).result()
             self.log.info(f"Created virtual network {network_name} in resource group {group}")
 
-        subnet = next((s for s in network.subnets or [] if s.name == self.subnet_name), None)
+        # Azure resource names are case-insensitive.
+        subnet = next(
+            (s for s in network.subnets or []
+             if s.name.lower() == self.subnet_name.lower()),
+            None)
         if subnet is None:
             # A PUT on the subnet alone, so the network's other subnets are untouched.
             subnet = client.subnets.begin_create_or_update(
@@ -570,6 +573,16 @@ class CreateBastionHost(BaseAction):
             'azure.mgmt.network.NetworkManagementClient')
 
         for s in subscriptions:
+            try:
+                client.bastion_hosts.get(self.data['resource-group'], self.data['name'])
+            except ResourceNotFoundError:
+                pass
+            else:
+                self.log.info(
+                    f"Bastion host {self.data['name']} already exists in resource group "
+                    f"{self.data['resource-group']} on subscription {s['subscriptionId']}, "
+                    f"skipping")
+                continue
             body = self.bastion_body(self._subnet_id(client), self._public_ip_id(client))
             client.bastion_hosts.begin_create_or_update(
                 self.data['resource-group'], self.data['name'], body).result()
