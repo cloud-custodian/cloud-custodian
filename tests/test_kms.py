@@ -614,6 +614,36 @@ class KMSTagging(BaseTest):
         related_ids = p.resource_manager.filters[0].get_related_ids(resources)
         self.assertEqual(set(related_ids), {target_key['KeyMetadata']['KeyId']})
 
+    def test_kms_key_related_missing_key_with_value_from(self):
+        # A kms-key filter that uses value_from has no 'value' key. A resource
+        # whose key no longer exists must not make the filter raise KeyError.
+        # https://github.com/cloud-custodian/cloud-custodian/issues/7078
+        p = self.load_policy(
+            {
+                "name": "sqs-kms-key-value-from",
+                "resource": "aws.sqs",
+                "filters": [
+                    {
+                        "type": "kms-key",
+                        "key": "c7n:AliasName",
+                        "op": "in",
+                        "value_from": {"url": "s3://bucket/aliases.json"},
+                    }
+                ]
+            },
+        )
+        kms_filter = p.resource_manager.filters[0]
+        resource = {
+            "QueueUrl": "https://sqs.us-east-1.amazonaws.com/644160558196/test",
+            "KmsMasterKeyId": (
+                "arn:aws:kms:us-east-1:644160558196:key/"
+                "8785aeb9-a616-4e2b-bbd3-df3cde76bcc5"
+            ),
+        }
+        with self.assertLogs("custodian.filters", level="WARNING") as logs:
+            self.assertFalse(kms_filter.process_resource(resource, {}))
+        self.assertIn("references non existent Key", logs.output[0])
+
     def test_kms_key_related_cache_lookup(self):
         """Validate that the kms-key filter can perform alias lookups
         against cached keys.

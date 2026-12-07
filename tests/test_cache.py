@@ -99,3 +99,46 @@ def test_sqlkv_convert(tmp_path):
     kv.close()
     with open(cache_path, 'rb') as fh:
         assert fh.read(15) == b"SQLite format 3"
+
+
+@pytest.mark.skipif(
+    not hasattr(sqlite3.Connection, "setlimit"),
+    reason="sqlite3.Connection.setlimit needs python 3.11+")
+def test_sqlkv_save_too_large(tmp_path, caplog):
+    kv = cache.SqlKvCache(config.Bag(cache=tmp_path / "cache.db", cache_period=60))
+    kv.load()
+    # Lower sqlite's maximum blob size so a small value is "too big",
+    # like a very large resource list against the default limit.
+    kv.conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024)
+    k1 = {"account": "12345678901234", "region": "us-west-2", "resource": "ec2"}
+    v1 = [{"id": str(i)} for i in range(1000)]
+
+    kv.save(k1, v1)
+
+    assert kv.get(k1) is None
+    assert "Failed to save resources to the cache" in caplog.text
+    kv.close()
+
+
+def test_sqlkv_save_blob_overflow(tmp_path, caplog, monkeypatch):
+    kv = cache.SqlKvCache(config.Bag(cache=tmp_path / "cache.db", cache_period=60))
+    kv.load()
+    k1 = {"account": "12345678901234", "region": "us-west-2", "resource": "ec2"}
+    v1 = [{"id": "a"}, {"id": "b"}]
+    encoded_value = cache.encode(v1)
+    binary = sqlite3.Binary
+
+    def too_long(data):
+        # What sqlite3 raises when binding a blob over 2 GiB.
+        if bytes(data) == encoded_value:
+            raise OverflowError("BLOB longer than INT_MAX bytes")
+        return binary(data)
+
+    monkeypatch.setattr(cache.sqlite3, "Binary", too_long)
+
+    kv.save(k1, v1)
+
+    monkeypatch.undo()
+    assert kv.get(k1) is None
+    assert "Failed to save resources to the cache" in caplog.text
+    kv.close()
