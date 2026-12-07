@@ -4142,9 +4142,31 @@ class SetRolePolicyAction(BaseTest):
                 }
             ],
         }
+        action = p.resource_manager.actions[0]
         self.assertEqual(
-            p.resource_manager.actions[0].get_policy_arns(None, profile),
+            action.get_policy_arns(None, profile),
             ["arn:aws:iam::aws:policy/AmazonS3FullAccess"])
+
+        # the detach has to name the profile's role, not the profile itself
+        client = botocore.session.get_session().create_client(
+            "iam",
+            region_name="us-east-1",
+            aws_access_key_id="access-key",
+            aws_secret_access_key="secret-key",
+        )
+        stubber = Stubber(client)
+        stubber.add_response(
+            "detach_role_policy",
+            {},
+            {
+                "RoleName": "test-role-us-east-1",
+                "PolicyArn": "arn:aws:iam::aws:policy/AmazonS3FullAccess",
+            },
+        )
+        with stubber:
+            action.detach_policy(
+                client, profile, "arn:aws:iam::aws:policy/AmazonS3FullAccess")
+        stubber.assert_no_pending_responses()
 
     def test_set_policy_detaches_from_the_resources_own_role(self):
         # placebo replays its canned response whatever the request says, so the
@@ -4183,6 +4205,9 @@ class SetRolePolicyAction(BaseTest):
              "has-specific-managed-policy"),
             ("the only such filter sits inside a not block",
              [{"not": [managed_policy]}], detach_matched,
+             "outside a not"),
+            ("the filter is nested deeper inside a not block",
+             [{"not": [{"or": [managed_policy, {"tag:Name": "x"}]}]}], detach_matched,
              "outside a not"),
             ("what matched is already attached",
              [managed_policy],

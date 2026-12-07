@@ -1219,14 +1219,24 @@ class SetPolicy(BaseAction):
         if state == 'attached' and matched:
             raise PolicyValidationError(
                 f'matched is not supported for state: attached on {self.manager.data}')
-        if matched and not any(
-                getattr(f, 'matched_annotation_key', None) == self.matched_annotation_key
-                and f.get_block_operator() != 'not'
-                for f in self.manager.iter_filters()):
+        if matched and not self.has_annotating_filter(self.manager.filters):
             raise PolicyValidationError(
                 'matched requires a has-specific-managed-policy filter outside a not '
                 f'block on {self.manager.data}')
         return self
+
+    def has_annotating_filter(self, filters, under_not=False):
+        # a not block sweeps the annotations its filters wrote, at any depth, so
+        # matched would have nothing to read
+        for f in filters:
+            if f.type in ('and', 'or', 'not'):
+                if self.has_annotating_filter(
+                        f.filters, under_not or f.type == 'not'):
+                    return True
+            elif not under_not and getattr(
+                    f, 'matched_annotation_key', None) == self.matched_annotation_key:
+                return True
+        return False
 
     def attach_policy(self, client, resource, policy_arn):
         client.attach_role_policy(
