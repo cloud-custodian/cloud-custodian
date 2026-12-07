@@ -68,7 +68,8 @@ class DefenderPricingSetTierAction(AzureBaseAction):
     current pricing first and writes it back with only the requested fields
     changed.
 
-    The caller needs ``Microsoft.Security/pricings/write`` on the subscription.
+    The caller needs ``Microsoft.Security/pricings/read`` and
+    ``Microsoft.Security/pricings/write`` on the subscription.
 
     Azure doesn't document every plan name in one place. To see the plans a
     subscription has, with their tier, sub-plan and whether they're
@@ -112,7 +113,7 @@ class DefenderPricingSetTierAction(AzureBaseAction):
               - type: set-pricing-tier
                 pricing-tier: Free
     """
-    permissions = ('Microsoft.Security/pricings/write',)
+    permissions = ('Microsoft.Security/pricings/read', 'Microsoft.Security/pricings/write')
 
     schema = type_schema(
         'set-pricing-tier',
