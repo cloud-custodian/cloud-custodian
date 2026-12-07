@@ -1,9 +1,12 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 
+import base64
 import copy
 import functools
+import importlib.util
 import json
+import logging
 import time
 import os
 import pathlib
@@ -260,6 +263,107 @@ def test_audit_record_selection_entries(
 
         assert {e['insertId'] for e in entries} == expected
         assert len(entries) == len(expected)
+
+
+def test_periodic_http_job_config() -> None:
+    data = {
+        'schedule': '*/5 * * * *',
+        'service-account': 'custodian@test-project.iam.gserviceaccount.com',
+    }
+    original = data.copy()
+    session = types.SimpleNamespace(get_default_project=lambda: 'test-project')
+    func = types.SimpleNamespace(name='identify-buckets')
+    event = mu.PeriodicEvent(session, data, 'us-central1')
+    job = event.get_job_config(func, event.get_target(func))
+
+    assert job == {
+        'name': 'projects/test-project/locations/us-central1/jobs/custodian-auto-identify-buckets',
+        'schedule': '*/5 * * * *',
+        'timeZone': 'Etc/UTC',
+        'httpTarget': {
+            'uri': 'https://us-central1-test-project.cloudfunctions.net/identify-buckets',
+            'httpMethod': 'POST',
+            'headers': {
+                'Content-Type': 'application/json',
+            },
+            'body': mu.PeriodicEvent.SCHEDULE_PAYLOAD,
+            'oidcToken': {
+                'serviceAccountEmail': 'custodian@test-project.iam.gserviceaccount.com',
+            },
+        },
+    }
+    assert json.loads(base64.b64decode(job['httpTarget']['body']).decode('utf-8')) == {
+        'schedule': True,
+    }
+    assert data == original
+
+
+def test_periodic_pubsub_job_config() -> None:
+    data = {
+        'target-type': 'pubsub',
+        'schedule': '0 * * * *',
+        'tz': 'America/New_York',
+    }
+    session = types.SimpleNamespace(get_default_project=lambda: 'test-project')
+    func = types.SimpleNamespace(name='identify-buckets')
+    event = mu.PeriodicEvent(session, data, 'us-central1')
+    job = event.get_job_config(func, event.get_target(func))
+
+    assert job['pubsubTarget'] == {
+        'topicName': 'projects/test-project/topics/custodian-auto-identify-buckets',
+        'data': mu.PeriodicEvent.SCHEDULE_PAYLOAD,
+    }
+    assert json.loads(base64.b64decode(job['pubsubTarget']['data']).decode('utf-8')) == {
+        'schedule': True,
+    }
+
+
+@pytest.mark.parametrize('payload', [{'schedule': True}, {}, None])
+def test_policy_handler_http_request_json(tmp_path, monkeypatch, payload) -> None:
+    class FakeRequest:
+        def __init__(self, body):
+            self._body = body
+            self.silent_calls = []
+
+        @property
+        def json(self):
+            raise AssertionError('handler should call get_json(silent=True) instead of .json')
+
+        def get_json(self, silent=False):
+            self.silent_calls.append(silent)
+            return self._body
+
+    fake_flask = types.ModuleType('flask')
+    fake_flask.Request = FakeRequest
+    fake_flask.Response = object
+    monkeypatch.setitem(sys.modules, 'flask', fake_flask)
+    monkeypatch.setenv('FUNCTION_SIGNATURE_TYPE', 'http')
+    monkeypatch.delenv('FUNCTION_TRIGGER_TYPE', raising=False)
+
+    received = []
+    monkeypatch.setattr(handler, 'run', lambda evt, ctx: received.append((evt, ctx)) or True)
+
+    main_path = tmp_path / 'main.py'
+    main_path.write_text(mu.PolicyHandlerTemplate, encoding='utf-8')
+    root_logger = logging.getLogger()
+    orig_handlers = list(root_logger.handlers)
+    orig_level = root_logger.level
+    try:
+        spec = importlib.util.spec_from_file_location('c7n_test_policy_main', main_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        req = FakeRequest(payload)
+        body, status, headers = mod.run(req)
+    finally:
+        root_logger.handlers[:] = orig_handlers
+        root_logger.setLevel(orig_level)
+
+    assert req.silent_calls == [True]
+    assert received == [({'request': payload}, None)]
+    assert status == 200
+    assert json.loads(body) is True
+    assert headers == (('Content-Type', 'application/json'),)
 
 
 class FunctionTest(BaseTest):

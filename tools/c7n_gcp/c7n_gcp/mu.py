@@ -336,7 +336,7 @@ def run(event, context=None):
     )
 
     if isinstance(event, Request):
-        event = event.json
+        event = event.get_json(silent=True)
 
     log.info("starting function execution trigger:%s event:%s", trigger_type, event)
     if trigger_type in ('HTTP_TRIGGER', 'http',):
@@ -597,6 +597,8 @@ class PeriodicEvent(EventSource):
     https://cloud.google.com/appengine/docs/standard/python/config/cronref
     """
 
+    SCHEDULE_PAYLOAD = base64.b64encode(b'{"schedule": true}').decode('utf-8')
+
     def __init__(self, session, data, region):
         self.session = session
         self.data = data
@@ -687,6 +689,11 @@ class PeriodicEvent(EventSource):
                     self.region,
                     self.session.get_default_project(),
                     func.name),
+                'httpMethod': 'POST',
+                'headers': {
+                    'Content-Type': 'application/json',
+                },
+                'body': self.SCHEDULE_PAYLOAD,
                 'oidcToken': {
                     'serviceAccountEmail': self.data.get('service-account')
                 }
@@ -694,7 +701,7 @@ class PeriodicEvent(EventSource):
         elif self.target_type == 'pubsub':
             job['pubsubTarget'] = {
                 'topicName': target.get_topic_param(),
-                'data': base64.b64encode("{\"schedule\": true}".encode('utf-8')).decode('utf-8'),
+                'data': self.SCHEDULE_PAYLOAD,
             }
         return job
 
