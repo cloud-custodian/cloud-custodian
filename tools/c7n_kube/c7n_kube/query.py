@@ -124,8 +124,22 @@ class QueryResourceManager(ResourceManager, metaclass=QueryMeta):
         return self.data.get("source", "describe-kube")
 
     def get_resource_query(self):
-        if "query" in self.data:
-            return {"filter": self.data.get("query")}
+        """Flatten the policy ``query`` into kwargs for the list operation.
+
+        ``query`` is a list of dicts (a single dict is also accepted) whose
+        keys are list-call arguments of the kubernetes client, e.g.
+        ``field_selector`` or ``label_selector``. Fragments are merged in
+        order, so on key collisions the last fragment wins.
+        """
+        raw = self.data.get("query")
+        if not raw:
+            return {}
+        if isinstance(raw, dict):
+            raw = [raw]
+        merged = {}
+        for part in raw:
+            merged.update(part)
+        return merged
 
     def resources(self, query=None):
         q = query or self.get_resource_query()
