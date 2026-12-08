@@ -124,6 +124,15 @@ class PolicyChecker:
 
     def handle_action(self, s):
         if self.check_actions:
+            if 'NotAction' in s:
+                # NotAction matches every action except the listed ones, so
+                # the statement covers any checked action it doesn't exclude.
+                # https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_notaction.html
+                excluded = s['NotAction']
+                excluded = isinstance(excluded, str) and (excluded,) or excluded
+                return any(
+                    not any(fnmatch.fnmatch(a, e) for e in excluded)
+                    for a in self.check_actions)
             actions = s.get('Action')
             actions = isinstance(actions, str) and (actions,) or actions
             for a in actions:
