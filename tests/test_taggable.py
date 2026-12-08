@@ -1,16 +1,12 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 
-import json
-import itertools
 import logging
 import pytest
 
-from c7n.resources.aws import Arn
 from c7n.exceptions import PolicyValidationError
 
 from .zpill import ACCOUNT_ID
-from .common import data_path
 
 
 def test_taggable_query_schema_error(test):

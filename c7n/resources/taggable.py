@@ -9,11 +9,9 @@ from functools import partial
 from botocore.exceptions import ClientError
 from jsonschema import Draft7Validator as JsonSchemaValidator
 
-from c7n.actions import Action
 from c7n.config import Bag
-from c7n.exceptions import PolicyValidationError, ResourceGroupTagError
+from c7n.exceptions import PolicyValidationError
 from c7n.manager import resources
-from c7n.resources.aws import Arn
 from c7n import query
 from c7n.utils import local_session
 
@@ -380,4 +378,3 @@ class Taggable(query.QueryResourceManager):
             raise PolicyValidationError(
                 "taggable resource query misconfiguration %s" % errors
             )
-
