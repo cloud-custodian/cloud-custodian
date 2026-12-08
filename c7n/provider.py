@@ -62,8 +62,6 @@ class Provider(metaclass=abc.ABCMeta):
 def import_resource_classes(resource_map, resource_types):
     if '*' in resource_types:
         resource_types = list(resource_map)
-    else:
-        resource_types = list(resource_types)
 
     mod_map = {}
     rmods = set()
@@ -87,12 +85,6 @@ def import_resource_classes(resource_map, resource_types):
         except ModuleNotFoundError:
             import_errs.add(rmodule)
 
-    for emod in import_errs:
-        for rtype, rclass in resource_map.items():
-            if emod == rclass.rsplit('.', 1)[0] and rtype in resource_types:
-                log.warning('unable to import %s from %s', rtype, emod)
-                resource_types.remove(rtype)
-
     for rtype in resource_types:
         if rtype in not_found:
             continue
@@ -100,7 +92,10 @@ def import_resource_classes(resource_map, resource_types):
         if isinstance(provider_value, type):
             found.append(provider_value)
             continue
-        rmodule, rclass = resource_map[rtype].rsplit('.', 1)
+        rmodule, rclass = provider_value.rsplit('.', 1)
+        if rmodule in import_errs:
+            log.warning('unable to import %s from %s', rtype, rmodule)
+            continue
         r = getattr(mod_map[rmodule], rclass, None)
         if r is None:
             not_found.add(rtype)
