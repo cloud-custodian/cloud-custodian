@@ -44,7 +44,9 @@ from c7n.resources.iam import (
     RoleRemoveTag,
     RoleTag,
     SetPolicy,
+    SetUserPolicy,
     SpecificIamRoleManagedPolicy,
+    SpecificIamUserManagedPolicy,
     NoSpecificIamRoleManagedPolicy,
     PolicyQueryParser,
     UserRemoveTag,
@@ -4232,6 +4234,135 @@ class SetRolePolicyAction(BaseTest):
                             "actions": [action],
                         }
                     )
+
+    def test_set_policy_matched_user(self):
+        p = self.load_policy(
+            {
+                "name": "iam-user-detach-full-access",
+                "resource": "aws.iam-user",
+                "filters": [
+                    {
+                        "type": "has-specific-managed-policy",
+                        "key": "PolicyArn",
+                        "op": "glob",
+                        "value": "arn:aws:iam::aws:policy/*FullAccess",
+                    }
+                ],
+                "actions": [
+                    {"type": "set-policy", "state": "detached", "matched": True}
+                ]
+            }
+        )
+        attached = [
+            {
+                "PolicyName": "AmazonS3FullAccess",
+                "PolicyArn": "arn:aws:iam::aws:policy/AmazonS3FullAccess",
+            },
+            {
+                "PolicyName": "AWSLambda_ReadOnlyAccess",
+                "PolicyArn": "arn:aws:iam::aws:policy/AWSLambda_ReadOnlyAccess",
+            },
+        ]
+        # the user filter satisfies the matched guard, same as the role one
+        p.validate()
+
+        filtr = p.resource_manager.filters[0]
+        self.patch(
+            type(filtr),
+            "get_managed_policies",
+            lambda self, client, user_set: [
+                u.update({self.annotation_key: list(attached)}) for u in user_set],
+        )
+
+        user = {"UserName": "alice"}
+        self.assertEqual(filtr.process([user]), [user])
+
+        # the user has two policies attached, only the one that matched goes
+        action = p.resource_manager.actions[0]
+        self.assertEqual(
+            action.get_policy_arns(None, user),
+            ["arn:aws:iam::aws:policy/AmazonS3FullAccess"])
+
+    def test_has_specific_managed_policy_user_lists_user_policies(self):
+        # the user filter has to read the user's own attachments, and the
+        # detach has to name the user, not a role
+        client = botocore.session.get_session().create_client(
+            "iam",
+            region_name="us-east-1",
+            aws_access_key_id="access-key",
+            aws_secret_access_key="secret-key",
+        )
+        attached = {
+            "PolicyName": "AmazonS3FullAccess",
+            "PolicyArn": "arn:aws:iam::aws:policy/AmazonS3FullAccess",
+        }
+        stubber = Stubber(client)
+        stubber.add_response(
+            "list_attached_user_policies",
+            {"AttachedPolicies": [attached]},
+            {"UserName": "alice"},
+        )
+        stubber.add_response(
+            "detach_user_policy",
+            {},
+            {
+                "UserName": "alice",
+                "PolicyArn": "arn:aws:iam::aws:policy/AmazonS3FullAccess",
+            },
+        )
+
+        filtr = SpecificIamUserManagedPolicy(
+            {"type": "has-specific-managed-policy", "value": "AmazonS3FullAccess"},
+            mock.Mock())
+        user = {"UserName": "alice"}
+        action = SetUserPolicy({"state": "detached", "matched": True}, mock.Mock())
+        with stubber:
+            filtr.get_managed_policies(client, [user])
+            action.detach_policy(client, user, attached["PolicyArn"])
+        stubber.assert_no_pending_responses()
+        self.assertEqual(user[filtr.annotation_key], [attached])
+
+    def test_set_policy_matched_user_detaches(self):
+        factory = self.replay_flight_data("test_iam_user_set_policy_matched")
+
+        # no key, so the filter falls back to matching on PolicyName
+        p = self.load_policy(
+            {
+                "name": "iam-user-detach-full-access",
+                "resource": "aws.iam-user",
+                "filters": [
+                    {"UserName": "test-user-matched-policy"},
+                    {
+                        "type": "has-specific-managed-policy",
+                        "op": "glob",
+                        "value": "*FullAccess",
+                    }
+                ],
+                "actions": [
+                    {"type": "set-policy", "state": "detached", "matched": True}
+                ]
+            },
+            session_factory=factory
+        )
+
+        # record what the action detaches, while still making the real call
+        detached = []
+        detach_policy = SetUserPolicy.detach_policy
+
+        def record(action, client, resource, policy_arn):
+            detached.append((resource["UserName"], policy_arn))
+            return detach_policy(action, client, resource, policy_arn)
+
+        self.patch(SetUserPolicy, "detach_policy", record)
+
+        resources = p.run()
+
+        # the user has two policies attached, only the one that matched goes
+        self.assertEqual(len(resources), 1)
+        self.assertEqual(
+            detached,
+            [("test-user-matched-policy",
+              "arn:aws:iam::aws:policy/AmazonS3FullAccess")])
 
 
 class SAMLProviderTests(BaseTest):

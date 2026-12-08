@@ -2076,6 +2076,55 @@ class IamUserInlinePolicy(Filter):
         return res
 
 
+@User.filter_registry.register('has-specific-managed-policy')
+class SpecificIamUserManagedPolicy(SpecificIamRoleManagedPolicy):
+    """Filter IAM users that have a specific managed IAM policy attached.
+
+    Only policies attached directly to the user are considered; a policy
+    the user inherits from a group is not.
+
+    :example:
+
+    Check for users with 'admin-policy' attached:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: iam-users-have-admin
+            resource: aws.iam-user
+            filters:
+              - type: has-specific-managed-policy
+                value: admin-policy
+
+    :example:
+
+    Check for users with attached policy ARNs matching a pattern, and
+    detach the ones that matched:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: iam-users-detach-aws-full-access
+            resource: aws.iam-user
+            filters:
+              - type: has-specific-managed-policy
+                key: PolicyArn
+                op: regex
+                value: "arn:aws:iam::aws:policy/.*FullAccess"
+            actions:
+              - type: set-policy
+                state: detached
+                matched: true
+    """
+
+    permissions = ('iam:ListAttachedUserPolicies',)
+
+    def get_managed_policies(self, client, user_set):
+        for user in user_set:
+            user[self.annotation_key] = client.list_attached_user_policies(
+                UserName=user['UserName'])['AttachedPolicies']
+
+
 @User.filter_registry.register('policy')
 class UserPolicy(ValueFilter):
     """Filter IAM users based on attached policy values
