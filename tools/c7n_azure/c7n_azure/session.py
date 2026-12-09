@@ -237,8 +237,15 @@ class Session:
             resource_endpoint_type=resource)
 
     @lru_cache()
-    def client(self, client, vault_url=None):
+    def client(self, client, vault_url=None, subscription_id=None):
+        """Build an SDK client configured for this session's cloud.
+
+        :param subscription_id: Scope a subscription-based client to this
+            subscription instead of the session's own, e.g. to read a resource
+            referenced from another subscription.
+        """
         self._initialize_session()
+        subscription_id = subscription_id or self.subscription_id
         service_name, client_name = client.rsplit('.', 1)
         svc_module = importlib.import_module(service_name)
         klass = getattr(svc_module, client_name)
@@ -254,7 +261,7 @@ class Session:
             legacy = True
         elif 'credentials' in klass_parameters:
             client = klass(credentials=self.credentials.legacy_credentials(self.resource_endpoint),
-                           subscription_id=self.credentials.subscription_id,
+                           subscription_id=subscription_id,
                            base_url=self.cloud_endpoints.endpoints.resource_manager)
             legacy = True
         else:
@@ -283,7 +290,7 @@ class Session:
                 client_args['base_url'] = 'https://graph.microsoft.com/v1.0'
 
             if 'subscription_id' in klass_parameters:
-                client_args['subscription_id'] = self.subscription_id
+                client_args['subscription_id'] = subscription_id
                 client_args['base_url'] = self.cloud_endpoints.endpoints.resource_manager
             elif 'vault_url' in klass_parameters:
                 client_args['vault_url'] = vault_url
