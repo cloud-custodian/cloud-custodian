@@ -412,6 +412,7 @@ class MismatchS3Origin(Filter):
         for r in resources:
             r['c7n:mismatched-s3-origin'] = []
             for x in r['Origins']['Items']:
+                target_bucket = None
                 if 'S3OriginConfig' in x:
                     bucket_match = self.s3_prefix.match(x['DomainName'])
                     if bucket_match:
@@ -423,7 +424,9 @@ class MismatchS3Origin(Filter):
                     self.log.debug("Bucket %s not found in distribution %s hosting account."
                                    % (target_bucket, r['Id']))
                     r['c7n:mismatched-s3-origin'].append(target_bucket)
-                    results.append(r)
+
+            if r['c7n:mismatched-s3-origin']:
+                results.append(r)
 
         return results
 
