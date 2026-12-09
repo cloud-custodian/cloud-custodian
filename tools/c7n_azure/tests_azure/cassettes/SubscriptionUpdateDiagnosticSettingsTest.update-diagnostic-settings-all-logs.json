@@ -1,0 +1,425 @@
+{
+    "version": 1,
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-length": [
+                        "12"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: C35B4C4FDD0E4871B555B8C81BCC07F0 Ref B: CHI261140510054 Ref C: 2026-12-09T16:04:26Z"
+                    ],
+                    "date": [
+                        "Wed, 09 Dec 2026 16:04:26 GMT"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "value": []
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47?api-version=2022-12-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-length": [
+                        "529"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 8B27609FBB10483DAA45B75934EB0649 Ref B: CHI261140510031 Ref C: 2026-12-09T16:04:27Z"
+                    ],
+                    "date": [
+                        "Wed, 09 Dec 2026 16:04:26 GMT"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47",
+                        "authorizationSource": "RoleBased",
+                        "managedByTenants": [
+                            {
+                                "tenantId": "00000000-0000-0000-0000-000000000003"
+                            }
+                        ],
+                        "subscriptionId": "ea42f556-5106-4743-99b0-c129bfa71a47",
+                        "tenantId": "00000000-0000-0000-0000-000000000003",
+                        "displayName": "Stacklet Dev 2",
+                        "state": "Enabled",
+                        "subscriptionPolicies": {
+                            "locationPlacementId": "Public_2014-09-01",
+                            "quotaId": "PayAsYouGo_2014-09-01",
+                            "spendingLimit": "Off"
+                        },
+                        "promotions": [
+                            {
+                                "category": "freetier",
+                                "endDateTime": "2025-09-13T21:06:45.7634916Z"
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "PUT",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Insights/diagnosticSettings/cctest-sub-diag-all-logs?api-version=2021-05-01-preview",
+                "body": "mock_body",
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ms-ratelimit-remaining-subscription-resource-requests": [
+                        "99"
+                    ],
+                    "content-length": [
+                        "515"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: AB1C687EA2AF41A9B701E268E8BF659C Ref B: CH1AA2030814023 Ref C: 2026-12-09T16:04:27Z"
+                    ],
+                    "date": [
+                        "Wed, 09 Dec 2026 16:04:29 GMT"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/microsoft.insights/diagnosticSettings/cctest-sub-diag-all-logs",
+                        "type": "Microsoft.Insights/diagnosticSettings",
+                        "name": "cctest-sub-diag-all-logs",
+                        "location": "global",
+                        "properties": {
+                            "workspaceId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-diagnostic-settings/providers/Microsoft.OperationalInsights/workspaces/cctest-sub-diag-workspace",
+                            "logs": [
+                                {
+                                    "category": null,
+                                    "enabled": true,
+                                    "categoryGroup": "allLogs"
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47?api-version=2022-12-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-length": [
+                        "529"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: B4B4491FFCD84A34881734509E796F3F Ref B: CHI261140509052 Ref C: 2026-12-09T16:04:30Z"
+                    ],
+                    "date": [
+                        "Wed, 09 Dec 2026 16:04:29 GMT"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47",
+                        "authorizationSource": "RoleBased",
+                        "managedByTenants": [
+                            {
+                                "tenantId": "00000000-0000-0000-0000-000000000003"
+                            }
+                        ],
+                        "subscriptionId": "ea42f556-5106-4743-99b0-c129bfa71a47",
+                        "tenantId": "00000000-0000-0000-0000-000000000003",
+                        "displayName": "Stacklet Dev 2",
+                        "state": "Enabled",
+                        "subscriptionPolicies": {
+                            "locationPlacementId": "Public_2014-09-01",
+                            "quotaId": "PayAsYouGo_2014-09-01",
+                            "spendingLimit": "Off"
+                        },
+                        "promotions": [
+                            {
+                                "category": "freetier",
+                                "endDateTime": "2025-09-13T21:06:45.7634916Z"
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-length": [
+                        "527"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 89AC08ABD43C41D285C16FE1CE43486D Ref B: CH1AA2020620031 Ref C: 2026-12-09T16:04:30Z"
+                    ],
+                    "date": [
+                        "Wed, 09 Dec 2026 16:04:30 GMT"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "value": [
+                            {
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/microsoft.insights/diagnosticSettings/cctest-sub-diag-all-logs",
+                                "type": "Microsoft.Insights/diagnosticSettings",
+                                "name": "cctest-sub-diag-all-logs",
+                                "location": "global",
+                                "properties": {
+                                    "workspaceId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-diagnostic-settings/providers/Microsoft.OperationalInsights/workspaces/cctest-sub-diag-workspace",
+                                    "logs": [
+                                        {
+                                            "category": null,
+                                            "enabled": true,
+                                            "categoryGroup": "allLogs"
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Insights/diagnosticSettings/cctest-sub-diag-all-logs?api-version=2021-05-01-preview",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 404,
+                    "message": "Not Found"
+                },
+                "headers": {
+                    "content-length": [
+                        "104"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 62D3E20785E541429B78C534CB2384C5 Ref B: CHI261140502054 Ref C: 2026-12-09T16:04:31Z"
+                    ],
+                    "date": [
+                        "Wed, 09 Dec 2026 16:04:31 GMT"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "code": "ResourceNotFound",
+                        "message": "The diagnostic setting 'cctest-sub-diag-all-logs' doesn't exist."
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Insights/diagnosticSettings/cctest-sub-diag-all-logs?api-version=2021-05-01-preview",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-length": [
+                        "515"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 64952E79BE41450FB878D6F7ECF25DA9 Ref B: CHI261140511052 Ref C: 2026-12-09T16:04:41Z"
+                    ],
+                    "date": [
+                        "Wed, 09 Dec 2026 16:04:41 GMT"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/microsoft.insights/diagnosticSettings/cctest-sub-diag-all-logs",
+                        "type": "Microsoft.Insights/diagnosticSettings",
+                        "name": "cctest-sub-diag-all-logs",
+                        "location": "global",
+                        "properties": {
+                            "workspaceId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-diagnostic-settings/providers/Microsoft.OperationalInsights/workspaces/cctest-sub-diag-workspace",
+                            "logs": [
+                                {
+                                    "category": null,
+                                    "enabled": true,
+                                    "categoryGroup": "allLogs"
+                                }
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "DELETE",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Insights/diagnosticSettings/cctest-sub-diag-all-logs?api-version=2021-05-01-preview",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: 3155E2B297B248C7ABA1E7B2F91464AE Ref B: CHI261140505040 Ref C: 2026-12-09T16:04:42Z"
+                    ],
+                    "date": [
+                        "Wed, 09 Dec 2026 16:04:43 GMT"
+                    ],
+                    "content-length": [
+                        "0"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-deletes": [
+                        "199"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-deletes": [
+                        "2999"
+                    ]
+                },
+                "body": {
+                    "string": ""
+                }
+            }
+        }
+    ]
+}

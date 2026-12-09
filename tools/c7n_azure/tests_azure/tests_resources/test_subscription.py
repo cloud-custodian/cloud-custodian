@@ -3,7 +3,7 @@
 from unittest.mock import ANY, Mock, call, patch
 
 import pytest
-from azure.core.exceptions import HttpResponseError
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.mgmt.resource import SubscriptionClient
 from c7n.exceptions import PolicyValidationError
 from c7n.utils import local_session
@@ -190,10 +190,21 @@ class SubscriptionDiagnosticSettingsLiveMixin:
     def _workspace_id(self):
         return _workspace_id(self.session.get_subscription_id())
 
-    def _get_setting(self, name):
-        return self._resources_client().get_by_id(
-            resource_id=self._setting_id(name),
-            api_version=DiagnosticSettingsFilter.api_version).properties
+    def _get_setting(self, name, attempts=6, interval=10):
+        """Read a setting back, retrying while Azure answers 404.
+
+        A read just after a setting is written can reach a replica that doesn't
+        have it yet.
+        """
+        for attempt in range(attempts):
+            try:
+                return self._resources_client().get_by_id(
+                    resource_id=self._setting_id(name),
+                    api_version=DiagnosticSettingsFilter.api_version).properties
+            except ResourceNotFoundError:
+                if attempt == attempts - 1:
+                    raise
+                self.sleep_in_live_mode(interval)
 
     def _setting_names(self):
         return [s['name'] for s in DiagnosticSettingsFilter.get_raw_settings(
@@ -326,6 +337,17 @@ class SubscriptionUpdateDiagnosticSettingsTest(SubscriptionDiagnosticSettingsLiv
             {'category': 'Security', 'enabled': True},
         ]
 
+    def test_writes_all_logs_setting_when_disabling_a_category(self):
+        setting = {'name': 'all-logs', 'properties': {
+            'workspaceId': _workspace_id(),
+            'logs': [{'category': None, 'categoryGroup': 'allLogs', 'enabled': True}],
+        }}
+
+        put = self._run([setting], logs=[{'category': 'Security', 'enabled': False}])
+
+        assert [c.kwargs['resource_id'] for c in put.call_args_list] == [
+            _setting_id('all-logs')]
+
     def test_no_settings_writes_nothing(self):
         put = self._run([])
 
@@ -371,6 +393,38 @@ class SubscriptionUpdateDiagnosticSettingsTest(SubscriptionDiagnosticSettingsLiv
         assert self._enabled_categories(before) == ['Administrative', 'ServiceHealth']
         assert self._enabled_categories(after) == sorted(CIS_CATEGORIES + ['ServiceHealth'])
         assert after['workspaceId'].lower() == self._workspace_id().lower()
+
+    @arm_template('subscription-diagnostic-settings.json')
+    @strict_cassette('update-diagnostic-settings-all-logs')
+    def test_leaves_all_logs_setting_alone(self):
+        """Verifies categories are not merged into a setting allLogs already covers.
+
+        Azure doesn't let a setting mix a category group with individual
+        categories. The recording holds no PUT for the update, so playback fails
+        if the action writes the setting again.
+        """
+        name = 'cctest-sub-diag-all-logs'
+        # The action writes every setting on the subscription, so refuse to run
+        # where it would touch settings this test didn't create.
+        assert self._setting_names() == []
+        try:
+            self._set_policy(name, [{'categoryGroup': 'allLogs', 'enabled': True}]).run()
+
+            resources = self.load_policy({
+                'name': 'test-sub-update-diagnostic-settings',
+                'resource': 'azure.subscription',
+                'actions': [{'type': 'update-diagnostic-settings',
+                             'logs': _logs(CIS_CATEGORIES)}],
+            }, validate=True).run()
+
+            after = self._get_setting(name)
+        finally:
+            self._delete_setting(name)
+
+        assert len(resources) == 1
+        assert [(log['categoryGroup'], log['enabled']) for log in after['logs']] == [
+            ('allLogs', True)]
+        assert self._enabled_categories(after) == []
 
 
 class SubscriptionTaggingTest(BaseTest):
