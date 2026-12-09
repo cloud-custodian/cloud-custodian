@@ -1,0 +1,115 @@
+{
+    "$schema": "https://schema.management.azure.com/schemas/2015-01-01/deploymentTemplate.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+        "uniqueId": {
+            "type": "string"
+        }
+    },
+    "variables": {
+        "vnetName": "c7n-pe-vnet",
+        "subnetName": "endpoints",
+        "kvName": "[concat('ccpekv', parameters('uniqueId'))]",
+        "zoneName": "privatelink.vaultcore.azure.net",
+        "endpointName": "c7n-pe-existing"
+    },
+    "resources": [
+        {
+            "type": "Microsoft.Network/virtualNetworks",
+            "name": "[variables('vnetName')]",
+            "apiVersion": "2023-09-01",
+            "location": "[resourceGroup().location]",
+            "tags": {
+                "c7n-test": "private-endpoint"
+            },
+            "properties": {
+                "addressSpace": {
+                    "addressPrefixes": [
+                        "10.42.0.0/16"
+                    ]
+                },
+                "subnets": [
+                    {
+                        "name": "[variables('subnetName')]",
+                        "properties": {
+                            "addressPrefix": "10.42.0.0/24"
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "type": "Microsoft.KeyVault/vaults",
+            "name": "[variables('kvName')]",
+            "apiVersion": "2022-07-01",
+            "location": "[resourceGroup().location]",
+            "tags": {
+                "c7n-test": "private-endpoint"
+            },
+            "properties": {
+                "sku": {
+                    "family": "A",
+                    "name": "Standard"
+                },
+                "tenantId": "[subscription().tenantId]",
+                "enableRbacAuthorization": true,
+                "accessPolicies": []
+            }
+        },
+        {
+            "type": "Microsoft.Network/privateDnsZones",
+            "name": "[variables('zoneName')]",
+            "apiVersion": "2020-06-01",
+            "location": "global",
+            "tags": {
+                "c7n-test": "private-endpoint"
+            },
+            "properties": {}
+        },
+        {
+            "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+            "name": "[concat(variables('zoneName'), '/', variables('vnetName'), '-link')]",
+            "apiVersion": "2020-06-01",
+            "location": "global",
+            "dependsOn": [
+                "[resourceId('Microsoft.Network/privateDnsZones', variables('zoneName'))]",
+                "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]"
+            ],
+            "properties": {
+                "registrationEnabled": false,
+                "virtualNetwork": {
+                    "id": "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]"
+                }
+            }
+        },
+        {
+            "type": "Microsoft.Network/privateEndpoints",
+            "name": "[variables('endpointName')]",
+            "apiVersion": "2023-09-01",
+            "location": "[resourceGroup().location]",
+            "tags": {
+                "c7n-test": "private-endpoint"
+            },
+            "dependsOn": [
+                "[resourceId('Microsoft.Network/virtualNetworks', variables('vnetName'))]",
+                "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]"
+            ],
+            "properties": {
+                "subnet": {
+                    "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnetName'), variables('subnetName'))]"
+                },
+                "privateLinkServiceConnections": [
+                    {
+                        "name": "c7n",
+                        "properties": {
+                            "privateLinkServiceId": "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]",
+                            "groupIds": [
+                                "vault"
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}
