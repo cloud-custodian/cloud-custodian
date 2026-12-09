@@ -17,6 +17,7 @@ from c7n.filters import Filter, ValueFilter
 from c7n.manager import resources
 from c7n.query import DescribeSource
 from c7n.exceptions import PolicyValidationError, PolicyExecutionError
+from c7n.tags import universal_augment
 from c7n.policy import LambdaMode, execution
 from c7n.utils import (
     local_session, type_schema, get_retry,
@@ -820,7 +821,7 @@ class HubMasterFilter(ValueFilter):
         return results
 
 
-class DescribeFindingAggregator(DescribeSource):
+class DescribeSecurityHubIfEnabled(DescribeSource):
     # error code raised when Security Hub is not enabled in the account/region
     not_enabled_error = 'InvalidAccessException'
 
@@ -858,10 +859,10 @@ class SecurityHubFindingAggregator(query.QueryResourceManager):
         arn_type = "finding-aggregator"
         cfn_type = "AWS::SecurityHub::FindingAggregator"
 
-    source_mapping = {"describe": DescribeFindingAggregator}
+    source_mapping = {"describe": DescribeSecurityHubIfEnabled}
 
 
-class DescribeFindingAggregatorV2(DescribeFindingAggregator):
+class DescribeFindingAggregatorV2(DescribeSecurityHubIfEnabled):
     not_enabled_error = 'ConflictException'
 
 
@@ -893,6 +894,42 @@ class SecurityHubFindingAggregatorV2(query.QueryResourceManager):
         cfn_type = "AWS::SecurityHub::AggregatorV2"
 
     source_mapping = {"describe": DescribeFindingAggregatorV2}
+
+
+class DescribeAutomationRule(DescribeSecurityHubIfEnabled):
+
+    def augment(self, resources):
+        return universal_augment(self.manager, super().augment(resources))
+
+
+@resources.register("securityhub-automation-rule")
+class SecurityHubAutomationRule(query.QueryResourceManager):
+    """AWS Security Hub automation rule.
+
+    :example:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: securityhub-automation-rule-disabled
+            resource: aws.securityhub-automation-rule
+            filters:
+              - RuleStatus: DISABLED
+    """
+
+    class resource_type(query.TypeInfo):
+        service = "securityhub"
+        enum_spec = ("list_automation_rules", "AutomationRulesMetadata", None)
+        batch_detail_spec = (
+            "batch_get_automation_rules", "AutomationRulesArns", "RuleArn", "Rules", None)
+        arn = id = "RuleArn"
+        name = "RuleName"
+        date = "CreatedAt"
+        arn_type = "automation-rule"
+        cfn_type = "AWS::SecurityHub::AutomationRule"
+        universal_taggable = object()
+
+    source_mapping = {"describe": DescribeAutomationRule}
 
 
 @resources.register("securityhub-finding")
