@@ -1152,6 +1152,10 @@ class SetPolicy(BaseAction):
 
     You will identify the policy by its arn.
 
+    ``arn: "*"`` detaches every attached policy. ``matched: true`` detaches the
+    policies the ``has-specific-managed-policy`` filter matched. Both are
+    detach only.
+
     Returns a list of roles modified by the action.
 
     For example, if you want to automatically attach a policy to all roles which don't have it...
@@ -1173,19 +1177,66 @@ class SetPolicy(BaseAction):
               state: attached
               arn: arn:aws:iam::123456789012:policy/my-iam-policy
 
+    :example:
+
+    Detach only the policies the filter matched:
+
+      .. code-block:: yaml
+
+        - name: iam-role-detach-full-access
+          resource: aws.iam-role
+          filters:
+            - type: has-specific-managed-policy
+              op: glob
+              value: "*FullAccess"
+          actions:
+            - type: set-policy
+              state: detached
+              matched: true
+
     """
     schema = type_schema(
         'set-policy',
         state={'enum': ['attached', 'detached']},
         arn={'type': 'string'},
-        required=['state', 'arn'])
+        matched={'type': 'boolean'},
+        required=['state'])
 
     permissions = ('iam:AttachRolePolicy', 'iam:DetachRolePolicy', "iam:ListAttachedRolePolicies",)
 
+    matched_annotation_key = SpecificIamRoleManagedPolicy.matched_annotation_key
+
     def validate(self):
-        if self.data.get('state') == 'attached' and self.data.get('arn') == "*":
+        state = self.data.get('state')
+        arn = self.data.get('arn')
+        matched = self.data.get('matched')
+        if bool(arn) == bool(matched):
             raise PolicyValidationError(
-                '* operator is not supported for state: attached on %s' % (self.manager.data))
+                f'set-policy requires one of arn or matched on {self.manager.data}')
+        if state == 'attached' and arn == "*":
+            raise PolicyValidationError(
+                f'* operator is not supported for state: attached on {self.manager.data}')
+        if state == 'attached' and matched:
+            raise PolicyValidationError(
+                f'matched is not supported for state: attached on {self.manager.data}')
+        if matched and not self.has_annotating_filter(self.manager.filters):
+            raise PolicyValidationError(
+                'matched requires a has-specific-managed-policy filter outside a not '
+                f'block on {self.manager.data}')
+        return self
+
+    def has_annotating_filter(self, filters, under_not=False):
+        # a not block sweeps the annotations its filters wrote, at any depth, so
+        # matched would have nothing to read
+        for f in filters:
+            if f.type in ('and', 'or', 'not'):
+                if self.has_annotating_filter(
+                        f.filters, under_not or f.type == 'not'):
+                    return True
+            elif not under_not and getattr(
+                    f, 'matched_annotation_key', None) == self.matched_annotation_key:
+                return True
+        return False
 
     def attach_policy(self, client, resource, policy_arn):
         client.attach_role_policy(
@@ -1207,29 +1258,33 @@ class SetPolicy(BaseAction):
         policy_arns = [p.get('PolicyArn') for p in attached_policy['AttachedPolicies']]
         return policy_arns
 
-    def process(self, resources):
-        client = local_session(self.manager.session_factory).client('iam')
+    def get_policy_arns(self, client, resource):
+        if self.data.get('matched'):
+            return [p.get('PolicyArn')
+                    for p in resource.get(self.matched_annotation_key, ())
+                    if p.get('PolicyArn')]
         policy_arn = self.data['arn']
-        if policy_arn != "*" and not policy_arn.startswith('arn'):
+        if policy_arn == '*':
+            return self.list_attached_policies(client, resource)
+        if not policy_arn.startswith('arn'):
             policy_arn = 'arn:{}:iam::{}:policy/{}'.format(
                 get_partition(self.manager.config.region),
                 self.manager.account_id, policy_arn)
+        return [policy_arn]
+
+    def process(self, resources):
+        client = local_session(self.manager.session_factory).client('iam')
         state = self.data['state']
         for r in resources:
-            if state == 'attached':
-                self.attach_policy(client, r, policy_arn)
-            elif state == 'detached' and policy_arn != "*":
-                self.detach_policy(client, r, policy_arn)
-            elif state == 'detached' and policy_arn == "*":
-                try:
-                    self.detach_all_policies(client, r)
-                except client.exceptions.NoSuchEntityException:
-                    continue
-
-    def detach_all_policies(self, client, resource):
-        policy_arns = self.list_attached_policies(client, resource)
-        for parn in policy_arns:
-            self.detach_policy(client, resource, parn)
+            try:
+                policy_arns = self.get_policy_arns(client, r)
+            except client.exceptions.NoSuchEntityException:
+                continue
+            for policy_arn in policy_arns:
+                if state == 'attached':
+                    self.attach_policy(client, r, policy_arn)
+                else:
+                    self.detach_policy(client, r, policy_arn)
 
 
 @User.action_registry.register("set-policy")
@@ -2019,6 +2074,55 @@ class IamUserInlinePolicy(Filter):
             if len(r['c7n:InlinePolicies']) == 0 and not value:
                 res.append(r)
         return res
+
+
+@User.filter_registry.register('has-specific-managed-policy')
+class SpecificIamUserManagedPolicy(SpecificIamRoleManagedPolicy):
+    """Filter IAM users that have a specific managed IAM policy attached.
+
+    Only policies attached directly to the user are considered; a policy
+    the user inherits from a group is not.
+
+    :example:
+
+    Check for users with 'admin-policy' attached:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: iam-users-have-admin
+            resource: aws.iam-user
+            filters:
+              - type: has-specific-managed-policy
+                value: admin-policy
+
+    :example:
+
+    Check for users with attached policy ARNs matching a pattern, and
+    detach the ones that matched:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: iam-users-detach-aws-full-access
+            resource: aws.iam-user
+            filters:
+              - type: has-specific-managed-policy
+                key: PolicyArn
+                op: regex
+                value: "arn:aws:iam::aws:policy/.*FullAccess"
+            actions:
+              - type: set-policy
+                state: detached
+                matched: true
+    """
+
+    permissions = ('iam:ListAttachedUserPolicies',)
+
+    def get_managed_policies(self, client, user_set):
+        for user in user_set:
+            user[self.annotation_key] = client.list_attached_user_policies(
+                UserName=user['UserName'])['AttachedPolicies']
 
 
 @User.filter_registry.register('policy')

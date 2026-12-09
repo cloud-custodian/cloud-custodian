@@ -1,0 +1,17 @@
+{
+    "status_code": 200,
+    "data": {
+        "AttachedPolicies": [
+            {
+                "PolicyName": "AmazonS3FullAccess",
+                "PolicyArn": "arn:aws:iam::aws:policy/AmazonS3FullAccess"
+            },
+            {
+                "PolicyName": "AWSLambda_ReadOnlyAccess",
+                "PolicyArn": "arn:aws:iam::aws:policy/AWSLambda_ReadOnlyAccess"
+            }
+        ],
+        "IsTruncated": false,
+        "ResponseMetadata": {}
+    }
+}
