@@ -855,6 +855,10 @@ class ValueFilter(BaseValueFilter):
         elif self.vtype == 'cidr':
             s = parse_cidr(sentinel)
             v = parse_cidr(value)
+            if s is None and v is None:
+                # Neither is an IPv4 address or network (an IPv6 range, a missing
+                # value), so compare them as given rather than as two Nones.
+                return sentinel, value
             if (isinstance(s, ipaddress._BaseAddress) and isinstance(v, ipaddress._BaseNetwork)):
                 return v, s
             return s, v
@@ -877,7 +881,8 @@ class ValueFilter(BaseValueFilter):
         # Allows for comparing version numbers, for things that you expect a minimum version number.
         elif self.vtype == 'version':
             s = ComparableVersion(sentinel)
-            v = ComparableVersion(value)
+            # Keep a missing value as None, so it compares like any other missing value
+            v = ComparableVersion(value) if value is not None else None
             return s, v
 
         return sentinel, value
