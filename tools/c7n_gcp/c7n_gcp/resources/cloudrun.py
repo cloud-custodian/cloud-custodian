@@ -106,13 +106,22 @@ class CloudRunService(QueryResourceManager):
 class CloudRunServiceRecommenderFilter(RecommenderFilter):
     """Matches recommendations to services by the name the Cloud Run api uses.
 
-    A service's name and selfLink are under its metadata, and its selfLink is a
-    Knative path rather than the projects/.../services/... name recommendations use.
+    A service's name, selfLink and location are under its metadata, and its selfLink
+    is a Knative path rather than the projects/.../services/... name recommendations
+    use. Its recommendations are listed under its own location.
     """
+
+    @staticmethod
+    def _location(resource):
+        return resource.get("metadata", {}).get("labels", {}).get(
+            "cloud.googleapis.com/location")
+
+    def get_regions(self, resources):
+        return list({loc for loc in map(self._location, resources) if loc})
 
     def resource_names(self, resource):
         metadata = resource.get("metadata", {})
-        location = metadata.get("labels", {}).get("cloud.googleapis.com/location")
+        location = self._location(resource)
         if not (location and metadata.get("namespace") and metadata.get("name")):
             return []
         return ["projects/{}/locations/{}/services/{}".format(

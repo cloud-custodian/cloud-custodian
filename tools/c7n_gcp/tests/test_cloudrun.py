@@ -178,6 +178,23 @@ class RunServiceTest(BaseTest):
         assert result == [hello]
         assert "c7n:recommend" not in hello_arm
 
+    def test_recommend_lists_each_service_location(self):
+        p = self.load_policy({
+            "name": "cloud-run-recommend",
+            "resource": "gcp.cloud-run-service",
+            "filters": [{"type": "recommend", "id": "google.run.service.CostRecommender"}],
+        })
+        rec_filter = p.resource_manager.filters[0]
+
+        def service(location):
+            labels = {"cloud.googleapis.com/location": location} if location else {}
+            return {"metadata": {"name": "s", "namespace": "123456", "labels": labels}}
+
+        regions = rec_filter.get_regions(
+            [service("us-central1"), service("europe-west1"), service("us-central1"),
+             service(None)])
+        assert sorted(regions) == ["europe-west1", "us-central1"]
+
     def test_query(self):
         factory = self.replay_flight_data("gcp-cloud-run-service")
         p = self.load_policy(
