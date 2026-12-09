@@ -1,0 +1,97 @@
+{
+  "headers": {
+    "status": "200",
+    "content-location": "https://recommender.googleapis.com/v1/projects/cloud-custodian/locations/global/recommenders/google.compute.image.IdleResourceRecommender/recommendations?alt=json"
+  },
+  "body": {
+    "recommendations": [
+      {
+        "name": "projects/cloud-custodian/locations/global/recommenders/google.compute.image.IdleResourceRecommender/recommendations/00000000-0000-0000-0000-000000000001",
+        "description": "Save cost by deleting idle image 'app-image'.",
+        "content": {
+          "operationGroups": [
+            {
+              "operations": [
+                {
+                  "action": "remove",
+                  "resourceType": "compute.googleapis.com/Image",
+                  "resource": "//compute.googleapis.com/projects/cloud-custodian/global/images/app-image",
+                  "path": "/"
+                }
+              ]
+            }
+          ],
+          "overview": {
+            "resourceName": "app-image",
+            "resource": "//compute.googleapis.com/projects/cloud-custodian/global/images/app-image",
+            "location": "global",
+            "recommendedAction": "Delete"
+          }
+        },
+        "stateInfo": {
+          "state": "ACTIVE"
+        },
+        "recommenderSubtype": "DELETE_IMAGE",
+        "priority": "P4"
+      },
+      {
+        "name": "projects/cloud-custodian/locations/global/recommenders/google.compute.image.IdleResourceRecommender/recommendations/00000000-0000-0000-0000-000000000002",
+        "description": "Save cost by deleting idle image 'app-image-arm'.",
+        "content": {
+          "operationGroups": [
+            {
+              "operations": [
+                {
+                  "action": "remove",
+                  "resourceType": "compute.googleapis.com/Image",
+                  "resource": "//compute.googleapis.com/projects/cloud-custodian/global/images/app-image-arm",
+                  "path": "/"
+                }
+              ]
+            }
+          ],
+          "overview": {
+            "resourceName": "app-image-arm",
+            "resource": "//compute.googleapis.com/projects/cloud-custodian/global/images/app-image-arm",
+            "location": "global",
+            "recommendedAction": "Delete"
+          }
+        },
+        "stateInfo": {
+          "state": "ACTIVE"
+        },
+        "recommenderSubtype": "DELETE_IMAGE",
+        "priority": "P4"
+      },
+      {
+        "name": "projects/cloud-custodian/locations/global/recommenders/google.compute.image.IdleResourceRecommender/recommendations/00000000-0000-0000-0000-000000000003",
+        "description": "Save cost by deleting idle image 'base-image'.",
+        "content": {
+          "operationGroups": [
+            {
+              "operations": [
+                {
+                  "action": "remove",
+                  "resourceType": "compute.googleapis.com/Image",
+                  "resource": "//compute.googleapis.com/projects/cloud-custodian/global/images/base-image",
+                  "path": "/"
+                }
+              ]
+            }
+          ],
+          "overview": {
+            "resourceName": "base-image",
+            "resource": "//compute.googleapis.com/projects/cloud-custodian/global/images/base-image",
+            "location": "global",
+            "recommendedAction": "Delete"
+          }
+        },
+        "stateInfo": {
+          "state": "ACTIVE"
+        },
+        "recommenderSubtype": "DELETE_IMAGE",
+        "priority": "P4"
+      }
+    ]
+  }
+}

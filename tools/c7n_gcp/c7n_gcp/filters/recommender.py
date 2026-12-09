@@ -104,7 +104,9 @@ class RecommenderFilter(Filter):
         return recommends
 
     def match_resources(self, recommends, resources):
-        results = []
+        # A resource can match several recommendations; return it once, with
+        # all of them in its annotation.
+        results = {}
         rec_query = jmespath.compile('content.operationGroups[].operations[].resource')
         for r in recommends:
             rids = set(rec_query.search(r) or [])
@@ -113,18 +115,34 @@ class RecommenderFilter(Filter):
                 # before delete, remove those to focus on extant resources.
                 if "$" in rid:
                     rids.remove(rid)
-            matched = list(self.match_ids(rids, resources))
-            for m in matched:
+            for m in self.match_ids(rids, resources):
                 m.setdefault(self.annotation_key, []).append(r)
-            results.extend(matched)
-        return results
+                results.setdefault(id(m), m)
+        return list(results.values())
 
     def match_ids(self, rids, resources):
-        rids = [r.split("/", 3)[-1] for r in rids]
+        # Recommendation resources are full resource names, ie.
+        # //compute.googleapis.com/projects/p/global/images/name. Compare the
+        # path after the service host with the whole of one of a resource's
+        # names, or the end of one after a "/", never a substring: image "foo"
+        # must not match image "foo-arm".
+        paths = {r.split("/", 3)[-1] for r in rids}
         for r in resources:
-            for rid in rids:
-                if rid in r["name"] or rid in r["selfLink"]:
+            for name in self.resource_names(r):
+                if any(name == p or name.endswith("/" + p) for p in paths):
                     yield r
+                    break
+
+    def resource_names(self, resource):
+        """The names a resource goes by, for matching recommendations to it.
+
+        Its name and selfLink, by default. A resource type whose recommendations
+        name it some other way registers a subclass that overrides this.
+        """
+        return [
+            name for name in (resource.get("name"), resource.get("selfLink"))
+            if isinstance(name, str)
+        ]
 
     def get_regions(self, resources):
         locator = self.manager.resource_type._get_location
