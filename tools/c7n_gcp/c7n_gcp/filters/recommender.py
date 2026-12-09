@@ -123,17 +123,26 @@ class RecommenderFilter(Filter):
     def match_ids(self, rids, resources):
         # Recommendation resources are full resource names, ie.
         # //compute.googleapis.com/projects/p/global/images/name. Compare the
-        # path after the service host with the whole of a resource's name or
-        # the end of its selfLink, never a substring: image "foo" must not
-        # match image "foo-arm".
+        # path after the service host with the whole of one of a resource's
+        # names, or the end of one after a "/", never a substring: image "foo"
+        # must not match image "foo-arm".
         paths = {r.split("/", 3)[-1] for r in rids}
         for r in resources:
-            for field in (r.get("name"), r.get("selfLink")):
-                if not isinstance(field, str):
-                    continue
-                if any(field == p or field.endswith("/" + p) for p in paths):
+            for name in self.resource_names(r):
+                if any(name == p or name.endswith("/" + p) for p in paths):
                     yield r
                     break
+
+    def resource_names(self, resource):
+        """The names a resource goes by, for matching recommendations to it.
+
+        Its name and selfLink, by default. A resource type whose recommendations
+        name it some other way registers a subclass that overrides this.
+        """
+        return [
+            name for name in (resource.get("name"), resource.get("selfLink"))
+            if isinstance(name, str)
+        ]
 
     def get_regions(self, resources):
         locator = self.manager.resource_type._get_location

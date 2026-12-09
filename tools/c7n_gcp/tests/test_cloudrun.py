@@ -150,6 +150,34 @@ class KnativeBodyTest(BaseTest):
 
 
 class RunServiceTest(BaseTest):
+    def test_recommend_matches_by_api_name(self):
+        from c7n_gcp.resources.cloudrun import CloudRunServiceRecommenderFilter
+
+        p = self.load_policy({
+            "name": "cloud-run-recommend",
+            "resource": "gcp.cloud-run-service",
+            "filters": [{"type": "recommend", "id": "google.run.service.CostRecommender"}],
+        })
+        rec_filter = p.resource_manager.filters[0]
+        assert isinstance(rec_filter, CloudRunServiceRecommenderFilter)
+
+        def service(name):
+            return {"metadata": {
+                "name": name,
+                "namespace": "123456",
+                "selfLink": "/apis/serving.knative.dev/v1/namespaces/123456/services/" + name,
+                "labels": {"cloud.googleapis.com/location": "us-central1"},
+            }}
+
+        hello, hello_arm = service("hello"), service("hello-arm")
+        rid = "//run.googleapis.com/projects/123456/locations/us-central1/services/hello"
+        result = rec_filter.match_resources(
+            [{"name": "rec-1",
+              "content": {"operationGroups": [{"operations": [{"resource": rid}]}]}}],
+            [hello, hello_arm])
+        assert result == [hello]
+        assert "c7n:recommend" not in hello_arm
+
     def test_query(self):
         factory = self.replay_flight_data("gcp-cloud-run-service")
         p = self.load_policy(

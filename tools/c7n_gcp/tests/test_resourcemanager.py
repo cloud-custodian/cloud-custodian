@@ -310,6 +310,32 @@ class FolderTest(BaseTest):
 
 class ProjectTest(BaseTest):
 
+    def test_recommend_matches_by_project_id_or_number(self):
+        from c7n_gcp.resources.resourcemanager import ProjectRecommenderFilter
+
+        p = self.load_policy({
+            'name': 'project-recommend',
+            'resource': 'gcp.project',
+            'filters': [{'type': 'recommend',
+                         'id': 'google.resourcemanager.projectUtilization.Recommender'}]})
+        rec_filter = p.resource_manager.filters[0]
+        assert isinstance(rec_filter, ProjectRecommenderFilter)
+
+        def rec(name, rid):
+            return {"name": name,
+                    "content": {"operationGroups": [{"operations": [{"resource": rid}]}]}}
+
+        by_number = {"name": "Display", "projectId": "p-one", "projectNumber": "111"}
+        by_id = {"name": "Display", "projectId": "p-two", "projectNumber": "222"}
+        prefixed = {"name": "Display", "projectId": "p-one-x", "projectNumber": "1110"}
+        result = rec_filter.match_resources(
+            [rec("rec-1", "//cloudresourcemanager.googleapis.com/projects/111"),
+             rec("rec-2", "//cloudresourcemanager.googleapis.com/projects/p-two")],
+            [by_number, by_id, prefixed])
+        assert result == [by_number, by_id]
+        assert [r["name"] for r in by_number["c7n:recommend"]] == ["rec-1"]
+        assert "c7n:recommend" not in prefixed
+
     def generate_token_count_metric(self):
         credentials, _ = google.auth.default(
             scopes=['https://www.googleapis.com/auth/cloud-platform']
