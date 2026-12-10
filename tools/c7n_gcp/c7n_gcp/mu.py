@@ -336,7 +336,7 @@ def run(event, context=None):
     )
 
     if isinstance(event, Request):
-        event = event.json
+        event = event.get_json(silent=True)
 
     log.info("starting function execution trigger:%s event:%s", trigger_type, event)
     if trigger_type in ('HTTP_TRIGGER', 'http',):
@@ -597,6 +597,8 @@ class PeriodicEvent(EventSource):
     https://cloud.google.com/appengine/docs/standard/python/config/cronref
     """
 
+    SCHEDULE_PAYLOAD = base64.b64encode(b'{"schedule": true}').decode('utf-8')
+
     def __init__(self, session, data, region):
         self.session = session
         self.data = data
@@ -649,6 +651,24 @@ class PeriodicEvent(EventSource):
 
     # Periodic impl
 
+    @staticmethod
+    def _http_target_changed(existing, target):
+        if not isinstance(existing, dict):
+            return True
+        for key in ('uri', 'httpMethod', 'body'):
+            if existing.get(key) != target.get(key):
+                return True
+        existing_headers = {k.lower(): v for k, v in (existing.get('headers') or {}).items()}
+        for k, v in (target.get('headers') or {}).items():
+            if existing_headers.get(k.lower()) != v:
+                return True
+        existing_oidc = existing.get('oidcToken') or {}
+        target_oidc = target.get('oidcToken') or {}
+        for k, v in target_oidc.items():
+            if existing_oidc.get(k) != v:
+                return True
+        return False
+
     def diff_job(self, client, target_job):
         try:
             job = client.execute_query('get', {'name': target_job['name']})
@@ -658,6 +678,10 @@ class PeriodicEvent(EventSource):
             return None
 
         delta = delta_resource(job, target_job, ignore=('httpTarget', 'pubSubTarget'))
+        if 'httpTarget' in target_job and self._http_target_changed(
+            job.get('httpTarget'), target_job['httpTarget']
+        ):
+            delta.append('httpTarget')
         if not delta:
             return False
         return delta
@@ -687,6 +711,11 @@ class PeriodicEvent(EventSource):
                     self.region,
                     self.session.get_default_project(),
                     func.name),
+                'httpMethod': 'POST',
+                'headers': {
+                    'Content-Type': 'application/json',
+                },
+                'body': self.SCHEDULE_PAYLOAD,
                 'oidcToken': {
                     'serviceAccountEmail': self.data.get('service-account')
                 }
@@ -694,7 +723,7 @@ class PeriodicEvent(EventSource):
         elif self.target_type == 'pubsub':
             job['pubsubTarget'] = {
                 'topicName': target.get_topic_param(),
-                'data': base64.b64encode("{\"schedule\": true}".encode('utf-8')).decode('utf-8'),
+                'data': self.SCHEDULE_PAYLOAD,
             }
         return job
 

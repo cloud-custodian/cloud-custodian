@@ -1,9 +1,12 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 
+import base64
 import copy
 import functools
+import importlib.util
 import json
+import logging
 import time
 import os
 import pathlib
@@ -260,6 +263,275 @@ def test_audit_record_selection_entries(
 
         assert {e['insertId'] for e in entries} == expected
         assert len(entries) == len(expected)
+
+
+def test_periodic_http_job_config() -> None:
+    data = {
+        'schedule': '*/5 * * * *',
+        'service-account': 'custodian@test-project.iam.gserviceaccount.com',
+    }
+    original = data.copy()
+    session = types.SimpleNamespace(get_default_project=lambda: 'test-project')
+    func = types.SimpleNamespace(name='identify-buckets')
+    event = mu.PeriodicEvent(session, data, 'us-central1')
+    job = event.get_job_config(func, event.get_target(func))
+
+    assert job == {
+        'name': 'projects/test-project/locations/us-central1/jobs/custodian-auto-identify-buckets',
+        'schedule': '*/5 * * * *',
+        'timeZone': 'Etc/UTC',
+        'httpTarget': {
+            'uri': 'https://us-central1-test-project.cloudfunctions.net/identify-buckets',
+            'httpMethod': 'POST',
+            'headers': {
+                'Content-Type': 'application/json',
+            },
+            'body': mu.PeriodicEvent.SCHEDULE_PAYLOAD,
+            'oidcToken': {
+                'serviceAccountEmail': 'custodian@test-project.iam.gserviceaccount.com',
+            },
+        },
+    }
+    assert json.loads(base64.b64decode(job['httpTarget']['body']).decode('utf-8')) == {
+        'schedule': True,
+    }
+    assert data == original
+
+
+def test_periodic_pubsub_job_config() -> None:
+    data = {
+        'target-type': 'pubsub',
+        'schedule': '0 * * * *',
+        'tz': 'America/New_York',
+    }
+    session = types.SimpleNamespace(get_default_project=lambda: 'test-project')
+    func = types.SimpleNamespace(name='identify-buckets')
+    event = mu.PeriodicEvent(session, data, 'us-central1')
+    job = event.get_job_config(func, event.get_target(func))
+
+    assert job['pubsubTarget'] == {
+        'topicName': 'projects/test-project/topics/custodian-auto-identify-buckets',
+        'data': mu.PeriodicEvent.SCHEDULE_PAYLOAD,
+    }
+    assert json.loads(base64.b64decode(job['pubsubTarget']['data']).decode('utf-8')) == {
+        'schedule': True,
+    }
+
+
+def _make_periodic_http_job(**http_overrides) -> dict:
+    http_target = {
+        'uri': 'https://us-central1-test-project.cloudfunctions.net/identify-buckets',
+        'httpMethod': 'POST',
+        'headers': {
+            'Content-Type': 'application/json',
+            'User-Agent': 'Google-Cloud-Scheduler',
+        },
+        'body': mu.PeriodicEvent.SCHEDULE_PAYLOAD,
+        'oidcToken': {
+            'serviceAccountEmail': 'custodian@test-project.iam.gserviceaccount.com',
+            'audience': 'https://us-central1-test-project.cloudfunctions.net/identify-buckets',
+        },
+    }
+    http_target.update(http_overrides)
+    return {
+        'name': 'projects/test-project/locations/us-central1/jobs/custodian-auto-identify-buckets',
+        'schedule': '*/5 * * * *',
+        'timeZone': 'Etc/UTC',
+        'httpTarget': http_target,
+    }
+
+
+def test_periodic_add_reconciles_legacy_http_target() -> None:
+    existing = _make_periodic_http_job(headers={'User-Agent': 'Google-Cloud-Scheduler'})
+    existing['httpTarget'].pop('body')
+
+    commands = []
+
+    class FakeClient:
+        def execute_query(self, verb, params):
+            assert verb == 'get'
+            return copy.deepcopy(existing)
+
+        def execute_command(self, verb, params):
+            commands.append((verb, params))
+            return params['body']
+
+    session = types.SimpleNamespace(
+        get_default_project=lambda: 'test-project',
+        client=lambda *args: FakeClient(),
+    )
+    func = types.SimpleNamespace(name='identify-buckets')
+    event = mu.PeriodicEvent(
+        session,
+        {
+            'schedule': '*/5 * * * *',
+            'service-account': 'custodian@test-project.iam.gserviceaccount.com',
+        },
+        'us-central1',
+    )
+
+    event.add(func)
+
+    assert len(commands) == 1
+    verb, params = commands[0]
+    assert verb == 'patch'
+    assert params['updateMask'] == 'httpTarget'
+    assert params['body']['httpTarget']['headers'] == {'Content-Type': 'application/json'}
+    assert params['body']['httpTarget']['body'] == mu.PeriodicEvent.SCHEDULE_PAYLOAD
+
+
+def test_periodic_add_ignores_server_managed_http_target_fields() -> None:
+    existing = _make_periodic_http_job(
+        headers={
+            'content-type': 'application/json',
+            'User-Agent': 'Google-Cloud-Scheduler',
+        }
+    )
+
+    commands = []
+
+    class FakeClient:
+        def execute_query(self, verb, params):
+            assert verb == 'get'
+            return copy.deepcopy(existing)
+
+        def execute_command(self, verb, params):
+            commands.append((verb, params))
+
+    session = types.SimpleNamespace(
+        get_default_project=lambda: 'test-project',
+        client=lambda *args: FakeClient(),
+    )
+    func = types.SimpleNamespace(name='identify-buckets')
+    event = mu.PeriodicEvent(
+        session,
+        {
+            'schedule': '*/5 * * * *',
+            'service-account': 'custodian@test-project.iam.gserviceaccount.com',
+        },
+        'us-central1',
+    )
+
+    event.add(func)
+
+    assert commands == []
+
+
+@pytest.mark.parametrize(
+    'mutate',
+    [
+        lambda j: j['httpTarget'].pop('body'),
+        lambda j: j['httpTarget'].update({'body': base64.b64encode(b'{}').decode('utf-8')}),
+        lambda j: j['httpTarget'].update({'headers': {'User-Agent': 'Google-Cloud-Scheduler'}}),
+        lambda j: j['httpTarget'].update(
+            {'headers': {'Content-Type': 'text/plain', 'User-Agent': 'Google-Cloud-Scheduler'}}
+        ),
+        lambda j: j['httpTarget'].update({'httpMethod': 'GET'}),
+        lambda j: j['httpTarget'].update(
+            {'uri': 'https://us-central1-test-project.cloudfunctions.net/other'}
+        ),
+        lambda j: j['httpTarget'].update(
+            {'oidcToken': {'serviceAccountEmail': 'other@test-project.iam.gserviceaccount.com'}}
+        ),
+        lambda j: j['httpTarget'].pop('oidcToken'),
+        lambda j: j.pop('httpTarget'),
+    ],
+)
+def test_periodic_diff_job_http_target_drift(mutate) -> None:
+    existing = _make_periodic_http_job()
+    mutate(existing)
+
+    class FakeClient:
+        def execute_query(self, verb, params):
+            assert verb == 'get'
+            return existing
+
+    session = types.SimpleNamespace(get_default_project=lambda: 'test-project')
+    func = types.SimpleNamespace(name='identify-buckets')
+    event = mu.PeriodicEvent(
+        session,
+        {
+            'schedule': '*/5 * * * *',
+            'service-account': 'custodian@test-project.iam.gserviceaccount.com',
+        },
+        'us-central1',
+    )
+    target_job = event.get_job_config(func, event.get_target(func))
+
+    assert event.diff_job(FakeClient(), target_job) == ['httpTarget']
+
+
+def test_periodic_diff_job_combines_schedule_and_http_target_drift() -> None:
+    existing = _make_periodic_http_job()
+    existing['schedule'] = '0 * * * *'
+    existing['httpTarget'].pop('body')
+
+    class FakeClient:
+        def execute_query(self, verb, params):
+            assert verb == 'get'
+            return existing
+
+    session = types.SimpleNamespace(get_default_project=lambda: 'test-project')
+    func = types.SimpleNamespace(name='identify-buckets')
+    event = mu.PeriodicEvent(
+        session,
+        {
+            'schedule': '*/5 * * * *',
+            'service-account': 'custodian@test-project.iam.gserviceaccount.com',
+        },
+        'us-central1',
+    )
+    target_job = event.get_job_config(func, event.get_target(func))
+
+    assert event.diff_job(FakeClient(), target_job) == ['schedule', 'httpTarget']
+
+
+@pytest.mark.parametrize('payload', [{'schedule': True}, {}, None])
+def test_policy_handler_http_request_json(tmp_path, monkeypatch, payload) -> None:
+    class FakeRequest:
+        def __init__(self, body):
+            self._body = body
+            self.silent_calls = []
+
+        @property
+        def json(self):
+            raise AssertionError('handler should call get_json(silent=True) instead of .json')
+
+        def get_json(self, silent=False):
+            self.silent_calls.append(silent)
+            return self._body
+
+    fake_flask = types.ModuleType('flask')
+    fake_flask.Request = FakeRequest
+    fake_flask.Response = object
+    monkeypatch.setitem(sys.modules, 'flask', fake_flask)
+    monkeypatch.setenv('FUNCTION_SIGNATURE_TYPE', 'http')
+    monkeypatch.delenv('FUNCTION_TRIGGER_TYPE', raising=False)
+
+    received = []
+    monkeypatch.setattr(handler, 'run', lambda evt, ctx: received.append((evt, ctx)) or True)
+
+    main_path = tmp_path / 'main.py'
+    main_path.write_text(mu.PolicyHandlerTemplate, encoding='utf-8')
+    root_logger = logging.getLogger()
+    orig_handlers = list(root_logger.handlers)
+    orig_level = root_logger.level
+    try:
+        spec = importlib.util.spec_from_file_location('c7n_test_policy_main', main_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        req = FakeRequest(payload)
+        body, status, headers = mod.run(req)
+    finally:
+        root_logger.handlers[:] = orig_handlers
+        root_logger.setLevel(orig_level)
+
+    assert req.silent_calls == [True]
+    assert received == [({'request': payload}, None)]
+    assert status == 200
+    assert json.loads(body) is True
+    assert headers == (('Content-Type', 'application/json'),)
 
 
 class FunctionTest(BaseTest):
