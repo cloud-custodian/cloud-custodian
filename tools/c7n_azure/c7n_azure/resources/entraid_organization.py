@@ -6,6 +6,7 @@ import requests
 
 from c7n.filters import Filter
 from c7n.utils import type_schema
+from c7n_azure.actions.diagnostic_settings import EntraIDSetDiagnosticSettingsAction
 from c7n_azure.provider import resources
 from c7n_azure.graph_utils import (
     GraphResourceManager, GraphTypeInfo, GraphSource, EntraIDDiagnosticSettingsFilter
@@ -263,3 +264,9 @@ class PasswordLockoutThresholdFilter(Filter):
 
 # Register diagnostic settings filter for EntraID organization
 EntraIDOrganization.filter_registry.register('diagnostic-settings', EntraIDDiagnosticSettingsFilter)
+
+# Registered here, not in register_graph_specific alongside the filter: the write is
+# tenant-wide, so on entraid-user the hook would issue one identical PUT per user.
+# Other singletons such as entraid-security-defaults stand for one policy, not the tenant.
+EntraIDOrganization.action_registry.register(
+    'set-diagnostic-settings', EntraIDSetDiagnosticSettingsAction)
