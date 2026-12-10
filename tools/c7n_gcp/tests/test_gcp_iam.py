@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import time
+from unittest import mock
+from urllib.parse import urlsplit
 
 from gcp_common import BaseTest, event_data
 from googleapiclient.errors import HttpError
+from httplib2 import Response
 from pytest_terraform import terraform
 
 
@@ -232,6 +235,42 @@ class ServiceAccountKeyTest(BaseTest):
             self.fail("found deleted service account key: %s" % result)
         except HttpError as e:
             self.assertTrue("does not exist" in str(e))
+
+    def _test_service_account_key_action(self, action):
+        factory = self.replay_flight_data("iam-service-account-key-query")
+        policy = self.load_policy(
+            {
+                "name": "sa-key-action",
+                "resource": "gcp.service-account-key",
+                "filters": [{"keyType": "USER_MANAGED"}],
+                "actions": [action],
+            },
+            session_factory=factory,
+        )
+        http = factory.keywords["http"]
+        replay_request = http.request
+        mutations = []
+
+        def request(uri, method="GET", body=None, **kwargs):
+            url = urlsplit(uri)
+            if method == "POST" and url.netloc == "iam.googleapis.com":
+                mutations.append((url.path, body))
+                return Response({"status": "200", "content-type": "application/json"}), b"{}"
+            return replay_request(uri, method, body, **kwargs)
+
+        with mock.patch.object(http, "request", side_effect=request):
+            resources = policy.run()
+
+        self.assertEqual(len(resources), 1)
+        self.assertEqual(resources[0]["keyType"], "USER_MANAGED")
+        self.assertIn(f"iam.serviceAccountKeys.{action}", policy.get_permissions())
+        self.assertEqual(mutations, [(f"/v1/{resources[0]['name']}:{action}", None)])
+
+    def test_disable_service_account_key(self):
+        self._test_service_account_key_action("disable")
+
+    def test_enable_service_account_key(self):
+        self._test_service_account_key_action("enable")
 
 
 class IAMRoleTest(BaseTest):
