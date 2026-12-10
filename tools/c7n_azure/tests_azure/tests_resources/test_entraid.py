@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pytest_terraform import terraform
 
 from c7n.exceptions import PolicyExecutionError, PolicyValidationError
+from c7n_azure.graph_utils import GraphResourceManager
 from c7n_azure.resources.entraid_user import (
     EntraIDUser
 )
@@ -2416,6 +2417,149 @@ class EntraIDOrganizationTest(BaseTest):
 
         # Should return empty list when settings API fails
         self.assertEqual(len(filtered), 0)
+
+    # --- set-named-location action ---------------------------------------
+
+    IP_LOCATION_BODY = {
+        '@odata.type': '#microsoft.graph.ipNamedLocation',
+        'displayName': 'Corporate trusted network',
+        'isTrusted': True,
+        'ipRanges': [
+            {'@odata.type': '#microsoft.graph.iPv4CidrRange',
+             'cidrAddress': '203.0.113.0/24'}
+        ],
+    }
+
+    def _org_side_effect(self, named_locations):
+        """Serve the org enumeration and the named location list."""
+        def side_effect(endpoint, method='GET', data=None):
+            if endpoint == 'organization':
+                return {'value': [{'id': 'tenant-1', 'displayName': 'Contoso'}]}
+            if endpoint == 'identity/conditionalAccess/namedLocations':
+                if method == 'GET':
+                    return {'value': [dict(r) for r in named_locations]}
+                return dict(data, id='created-1')
+            return {'value': []}
+        return side_effect
+
+    def test_entraid_organization_set_named_location_schema_validate(self):
+        """Both subtypes validate as a create body"""
+        with self.sign_out_patch():
+            p = self.load_policy({
+                'name': 'test-set-named-location',
+                'resource': 'azure.entraid-organization',
+                'actions': [
+                    {'type': 'set-named-location',
+                     'location': self.IP_LOCATION_BODY}
+                ]
+            }, validate=True)
+            self.assertTrue(p)
+
+            p = self.load_policy({
+                'name': 'test-set-named-location-country',
+                'resource': 'azure.entraid-organization',
+                'actions': [
+                    {'type': 'set-named-location', 'location': {
+                        '@odata.type': '#microsoft.graph.countryNamedLocation',
+                        'displayName': 'Allowed countries',
+                        'countriesAndRegions': ['US'],
+                    }}
+                ]
+            }, validate=True)
+            self.assertTrue(p)
+
+    def test_entraid_organization_set_named_location_requires_discriminator(self):
+        """Create has no matched resource to read @odata.type from, so it is required"""
+        body = {k: v for k, v in self.IP_LOCATION_BODY.items() if k != '@odata.type'}
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-set-named-location-no-type',
+                    'resource': 'azure.entraid-organization',
+                    'actions': [{'type': 'set-named-location', 'location': body}]
+                }, validate=True)
+
+    def test_entraid_organization_set_named_location_requires_ranges(self):
+        """Graph requires the subtype's own collection on create"""
+        body = {k: v for k, v in self.IP_LOCATION_BODY.items() if k != 'ipRanges'}
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-set-named-location-no-ranges',
+                    'resource': 'azure.entraid-organization',
+                    'actions': [{'type': 'set-named-location', 'location': body}]
+                }, validate=True)
+
+    def test_entraid_organization_set_named_location_rejects_mixed_subtypes(self):
+        """A country property cannot ride along in an IP location body"""
+        body = dict(self.IP_LOCATION_BODY, countriesAndRegions=['US'])
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-set-named-location-mixed',
+                    'resource': 'azure.entraid-organization',
+                    'actions': [{'type': 'set-named-location', 'location': body}]
+                }, validate=True)
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_set_named_location_creates(self, mock_graph_request):
+        """With no location of that name, the body is POSTed as given"""
+        mock_graph_request.side_effect = self._org_side_effect([])
+
+        p = self.load_policy({
+            'name': 'ensure-trusted-corporate-network',
+            'resource': 'azure.entraid-organization',
+            'actions': [
+                {'type': 'set-named-location', 'location': self.IP_LOCATION_BODY}
+            ]
+        })
+        p.run()
+
+        posts = [c for c in mock_graph_request.call_args_list
+                 if c.kwargs.get('method') == 'POST']
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0].args[0], 'identity/conditionalAccess/namedLocations')
+        self.assertEqual(posts[0].kwargs['data'], self.IP_LOCATION_BODY)
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_set_named_location_is_idempotent(self, mock_graph_request):
+        """An existing location with that displayName is left alone"""
+        mock_graph_request.side_effect = self._org_side_effect([{
+            'id': 'already-there',
+            'displayName': 'Corporate trusted network',
+            '@odata.type': '#microsoft.graph.ipNamedLocation',
+            'isTrusted': False,
+        }])
+
+        p = self.load_policy({
+            'name': 'ensure-trusted-corporate-network',
+            'resource': 'azure.entraid-organization',
+            'actions': [
+                {'type': 'set-named-location', 'location': self.IP_LOCATION_BODY}
+            ]
+        })
+        p.run()
+
+        writes = [c for c in mock_graph_request.call_args_list
+                  if c.kwargs.get('method') in ('POST', 'PATCH')]
+        self.assertEqual(writes, [])
+
+    def test_entraid_organization_make_graph_request_forwards_data(self):
+        """The beta override used to drop data, so any write through it raised"""
+        p = self.load_policy({
+            'name': 'test-org-forwards-data',
+            'resource': 'azure.entraid-organization'
+        })
+        manager = p.resource_manager
+
+        with patch.object(GraphResourceManager, 'make_graph_request') as parent:
+            manager.make_graph_request(
+                'identity/conditionalAccess/namedLocations',
+                method='POST', data={'displayName': 'x'})
+
+        self.assertEqual(
+            parent.call_args.args,
+            ('identity/conditionalAccess/namedLocations', 'POST', {'displayName': 'x'}))
 
 
 class EntraIDConditionalAccessTest(BaseTest):

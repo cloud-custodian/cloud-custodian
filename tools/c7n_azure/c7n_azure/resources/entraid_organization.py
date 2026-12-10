@@ -4,11 +4,15 @@
 import logging
 import requests
 
+from c7n.actions import BaseAction
 from c7n.filters import Filter
 from c7n.utils import type_schema
 from c7n_azure.provider import resources
 from c7n_azure.graph_utils import (
     GraphResourceManager, GraphTypeInfo, GraphSource, EntraIDDiagnosticSettingsFilter
+)
+from c7n_azure.resources.entraid_named_locations import (
+    NAMED_LOCATIONS_ENDPOINT, named_location_create_schema
 )
 
 log = logging.getLogger('custodian.azure.entraid.organization')
@@ -68,7 +72,7 @@ class EntraIDOrganization(GraphResourceManager):
         )
         permissions = ('Organization.Read.All', 'Directory.Read.All')
 
-    def make_graph_request(self, endpoint, method='GET'):
+    def make_graph_request(self, endpoint, method='GET', data=None):
         """Override to use beta API for directory settings endpoints."""
         if endpoint.startswith('settings') or endpoint.startswith('directorySettingTemplates'):
             # Directory settings require beta API
@@ -97,7 +101,7 @@ class EntraIDOrganization(GraphResourceManager):
                 raise
         else:
             # Use parent's v1.0 implementation for other endpoints
-            return super().make_graph_request(endpoint, method)
+            return super().make_graph_request(endpoint, method, data)
 
     def get_graph_resources(self):
         """Get resources from Microsoft Graph API for use with GraphSource."""
@@ -263,3 +267,69 @@ class PasswordLockoutThresholdFilter(Filter):
 
 # Register diagnostic settings filter for EntraID organization
 EntraIDOrganization.filter_registry.register('diagnostic-settings', EntraIDDiagnosticSettingsFilter)
+
+
+# Registered on the tenant organization, not on azure.entraid-named-location:
+# actions only run on resources that matched, and the control this serves is
+# "the tenant has no trusted location", which is exactly when nothing matches.
+# The organization endpoint always returns one row. Same shape as aws.account's
+# enable-cloudtrail, which creates a trail that does not exist yet.
+@EntraIDOrganization.action_registry.register('set-named-location')
+class SetNamedLocation(BaseAction):
+    """Create a named location in the tenant unless one already has that name.
+
+    Matching is on ``displayName``. An existing location with that name is left
+    exactly as it is, so running the policy twice creates nothing and changes
+    nothing. To change an existing location, use the ``update`` action on
+    ``azure.entraid-named-location``.
+
+    ``@odata.type`` is required here, unlike on ``update``, because there is no
+    matched location to read the subtype from.
+
+    The caller supplies the IP ranges, so they are the organization's to vet.
+    Marking a location trusted tells Conditional Access it may relax controls
+    for that network.
+
+    Permissions: Policy.Read.All and Policy.ReadWrite.ConditionalAccess
+
+    :example:
+
+    Make sure the tenant has a trusted corporate network defined:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: ensure-trusted-corporate-network
+            resource: azure.entraid-organization
+            actions:
+              - type: set-named-location
+                location:
+                  "@odata.type": "#microsoft.graph.ipNamedLocation"
+                  displayName: Corporate trusted network
+                  isTrusted: true
+                  ipRanges:
+                    - "@odata.type": "#microsoft.graph.iPv4CidrRange"
+                      cidrAddress: "203.0.113.0/24"
+    """
+
+    schema = type_schema(
+        'set-named-location',
+        required=['location'],
+        location=named_location_create_schema(),
+    )
+    permissions = ('Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess')
+
+    def process(self, resources):
+        # The organization is a tenant singleton, so the matched resources say
+        # nothing beyond "this tenant"; the named location is looked up by name.
+        location = self.data['location']
+        name = location['displayName']
+
+        existing = self.manager.list_graph_collection(NAMED_LOCATIONS_ENDPOINT)
+        if any(r.get('displayName') == name for r in existing):
+            log.info(f"Named location {name} already exists, leaving it alone")
+            return
+
+        self.manager.make_graph_request(
+            NAMED_LOCATIONS_ENDPOINT, method='POST', data=location)
+        log.info(f"Created named location {name}")

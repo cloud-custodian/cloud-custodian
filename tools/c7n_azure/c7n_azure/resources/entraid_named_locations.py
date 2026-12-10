@@ -57,6 +57,27 @@ NAMED_LOCATION_PROPERTIES = {
 NAMED_LOCATIONS_ENDPOINT = 'identity/conditionalAccess/namedLocations'
 
 
+def named_location_create_schema():
+    """Schema for a whole named location body, for creating one.
+
+    Derived from NAMED_LOCATION_PROPERTIES so a new subtype needs no second
+    edit. Unlike update, the discriminator is required in the policy because
+    there is no matched resource to read it off, and Graph requires the
+    subtype's own collection property on create.
+    """
+    branches = []
+    for odata_type, properties in NAMED_LOCATION_PROPERTIES.items():
+        collections = [k for k, v in properties.items() if v.get('type') == 'array']
+        branches.append({
+            'type': 'object',
+            'additionalProperties': False,
+            'required': ['@odata.type', 'displayName'] + collections,
+            'properties': dict(
+                properties, **{'@odata.type': {'enum': [odata_type]}}),
+        })
+    return {'anyOf': branches}
+
+
 @resources.register('entraid-named-location')
 class EntraIDNamedLocation(GraphResourceManager):
     """EntraID Named Location resource for managing locations in Conditional Access policies.

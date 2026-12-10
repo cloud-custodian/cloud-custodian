@@ -91,6 +91,13 @@ class TestGetRequiredPermissions(BaseTest):
         self.assertEqual(
             permissions, ['Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess'])
 
+    def test_write_operations_named_locations_collection(self):
+        """Creating a named location POSTs the collection, not an id"""
+        permissions = get_required_permissions_for_endpoint(
+            'identity/conditionalAccess/namedLocations', 'POST')
+        self.assertEqual(
+            permissions, ['Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess'])
+
     def test_read_operations_named_locations(self):
         """A read of the same endpoint still asks only for read"""
         permissions = get_required_permissions_for_endpoint(

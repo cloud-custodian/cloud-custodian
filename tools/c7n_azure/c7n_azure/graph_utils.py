@@ -118,7 +118,9 @@ def get_required_permissions_for_endpoint(endpoint, method='GET'):
             return ['Group.ReadWrite.All']
         elif 'authentication' in normalized_endpoint:
             return ['UserAuthenticationMethod.ReadWrite.All']
-        elif normalized_endpoint == 'identity/conditionalAccess/namedLocations/{id}':
+        elif normalized_endpoint in (
+                'identity/conditionalAccess/namedLocations',
+                'identity/conditionalAccess/namedLocations/{id}'):
             return ['Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess']
 
     # Check for exact match first
