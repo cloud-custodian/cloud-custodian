@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import time
+from unittest import mock
 
+from c7n_gcp.actions import MethodAction
 from gcp_common import BaseTest, event_data
 from googleapiclient.errors import HttpError
 from pytest_terraform import terraform
@@ -232,6 +234,34 @@ class ServiceAccountKeyTest(BaseTest):
             self.fail("found deleted service account key: %s" % result)
         except HttpError as e:
             self.assertTrue("does not exist" in str(e))
+
+    def _test_service_account_key_action(self, action, operation):
+        factory = self.replay_flight_data("iam-service-account-key-query")
+        policy = self.load_policy(
+            {
+                "name": "sa-key-action",
+                "resource": "gcp.service-account-key",
+                "filters": [{"keyType": "USER_MANAGED"}],
+                "actions": [action],
+            },
+            session_factory=factory,
+        )
+        client = mock.Mock()
+
+        with mock.patch.object(MethodAction, "get_client", return_value=client):
+            resources = policy.run()
+
+        self.assertEqual(len(resources), 1)
+        self.assertIn("iam.serviceAccountKeys.{}".format(operation),
+                      policy.get_permissions())
+        client.execute_command.assert_called_once_with(
+            operation, {"name": resources[0]["name"]})
+
+    def test_disable_service_account_key(self):
+        self._test_service_account_key_action("disable", "disable")
+
+    def test_enable_service_account_key(self):
+        self._test_service_account_key_action("enable", "enable")
 
 
 class IAMRoleTest(BaseTest):
