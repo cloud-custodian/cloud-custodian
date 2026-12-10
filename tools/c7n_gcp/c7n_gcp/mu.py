@@ -651,6 +651,24 @@ class PeriodicEvent(EventSource):
 
     # Periodic impl
 
+    @staticmethod
+    def _http_target_changed(existing, target):
+        if not isinstance(existing, dict):
+            return True
+        for key in ('uri', 'httpMethod', 'body'):
+            if existing.get(key) != target.get(key):
+                return True
+        existing_headers = {k.lower(): v for k, v in (existing.get('headers') or {}).items()}
+        for k, v in (target.get('headers') or {}).items():
+            if existing_headers.get(k.lower()) != v:
+                return True
+        existing_oidc = existing.get('oidcToken') or {}
+        target_oidc = target.get('oidcToken') or {}
+        for k, v in target_oidc.items():
+            if existing_oidc.get(k) != v:
+                return True
+        return False
+
     def diff_job(self, client, target_job):
         try:
             job = client.execute_query('get', {'name': target_job['name']})
@@ -660,6 +678,10 @@ class PeriodicEvent(EventSource):
             return None
 
         delta = delta_resource(job, target_job, ignore=('httpTarget', 'pubSubTarget'))
+        if 'httpTarget' in target_job and self._http_target_changed(
+            job.get('httpTarget'), target_job['httpTarget']
+        ):
+            delta.append('httpTarget')
         if not delta:
             return False
         return delta
