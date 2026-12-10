@@ -2469,7 +2469,6 @@ class EntraIDOrganizationTest(BaseTest):
             self.assertTrue(p)
 
     def test_entraid_organization_set_named_location_requires_discriminator(self):
-        """Create has no matched resource to read @odata.type from, so it is required"""
         body = {k: v for k, v in self.IP_LOCATION_BODY.items() if k != '@odata.type'}
         with self.sign_out_patch():
             with self.assertRaises(PolicyValidationError):
@@ -2491,7 +2490,7 @@ class EntraIDOrganizationTest(BaseTest):
                 }, validate=True)
 
     def test_entraid_organization_set_named_location_rejects_mixed_subtypes(self):
-        """A country property cannot ride along in an IP location body"""
+        """A create body cannot mix the two subtypes' properties"""
         body = dict(self.IP_LOCATION_BODY, countriesAndRegions=['US'])
         with self.sign_out_patch():
             with self.assertRaises(PolicyValidationError):
@@ -2545,7 +2544,7 @@ class EntraIDOrganizationTest(BaseTest):
         self.assertEqual(writes, [])
 
     def test_entraid_organization_make_graph_request_forwards_data(self):
-        """The beta override used to drop data, so any write through it raised"""
+        """The beta override forwards data to the parent, so writes work through it"""
         p = self.load_policy({
             'name': 'test-org-forwards-data',
             'resource': 'azure.entraid-organization'
@@ -3863,7 +3862,6 @@ class EntraIDNamedLocationTest(BaseTest):
                 }, validate=True)
 
     def test_entraid_named_location_update_rejects_bare_action_name(self):
-        """c7n's one-word action form bypasses the schema; validate() catches it"""
         with self.sign_out_patch():
             with self.assertRaises(PolicyValidationError):
                 self.load_policy({
@@ -3964,7 +3962,6 @@ class EntraIDNamedLocationTest(BaseTest):
 
     @patch('c7n_azure.resources.entraid_named_locations.EntraIDNamedLocation.make_graph_request')
     def test_entraid_named_location_update_no_match_makes_no_call(self, mock_graph_request):
-        """Nothing matched means nothing is written"""
         mock_graph_request.side_effect = self._graph_side_effect([self.IP_LOCATION])
 
         p = self.load_policy({
@@ -4002,7 +3999,6 @@ class EntraIDNamedLocationTest(BaseTest):
         with self.assertRaises(PolicyExecutionError) as caught:
             action.process([dict(self.IP_LOCATION), dict(second)])
 
-        # the second location was still attempted, and is not named as failed
         self.assertEqual(len(self._patch_calls(mock_graph_request)), 2)
         self.assertIn(self.IP_LOCATION['id'], str(caught.exception))
         self.assertNotIn(second['id'], str(caught.exception))

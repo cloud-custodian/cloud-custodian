@@ -12,7 +12,7 @@ from c7n_azure.graph_utils import (
     GraphResourceManager, GraphTypeInfo, GraphSource, EntraIDDiagnosticSettingsFilter
 )
 from c7n_azure.resources.entraid_named_locations import (
-    NAMED_LOCATIONS_ENDPOINT, named_location_create_schema
+    NAMED_LOCATION_CREATE_SCHEMA, NAMED_LOCATIONS_ENDPOINT
 )
 
 log = logging.getLogger('custodian.azure.entraid.organization')
@@ -269,32 +269,25 @@ class PasswordLockoutThresholdFilter(Filter):
 EntraIDOrganization.filter_registry.register('diagnostic-settings', EntraIDDiagnosticSettingsFilter)
 
 
-# Registered on the tenant organization, not on azure.entraid-named-location:
-# actions only run on resources that matched, and the control this serves is
-# "the tenant has no trusted location", which is exactly when nothing matches.
-# The organization endpoint always returns one row. Same shape as aws.account's
-# enable-cloudtrail, which creates a trail that does not exist yet.
 @EntraIDOrganization.action_registry.register('set-named-location')
 class SetNamedLocation(BaseAction):
     """Create a named location in the tenant unless one already has that name.
 
-    Matching is on ``displayName``. An existing location with that name is left
-    exactly as it is, so running the policy twice creates nothing and changes
-    nothing. To change an existing location, use the ``update`` action on
+    This sits on the organization, not on ``azure.entraid-named-location``,
+    because an action only runs on resources that matched, and the gap it fills
+    is a tenant that has no such location at all.
+
+    Matching is on ``displayName``; an existing location with that name is left
+    untouched. To change one, use the ``update`` action on
     ``azure.entraid-named-location``.
 
     ``@odata.type`` is required here, unlike on ``update``, because there is no
-    matched location to read the subtype from.
-
-    The caller supplies the IP ranges, so they are the organization's to vet.
-    Marking a location trusted tells Conditional Access it may relax controls
-    for that network.
-
-    Permissions: Policy.Read.All and Policy.ReadWrite.ConditionalAccess
+    matched location to read the subtype from. Marking a location trusted tells
+    Conditional Access it may relax controls for that network.
 
     :example:
 
-    Make sure the tenant has a trusted corporate network defined:
+    Ensure the tenant has a trusted corporate network:
 
     .. code-block:: yaml
 
@@ -315,13 +308,12 @@ class SetNamedLocation(BaseAction):
     schema = type_schema(
         'set-named-location',
         required=['location'],
-        location=named_location_create_schema(),
+        location=NAMED_LOCATION_CREATE_SCHEMA,
     )
     permissions = ('Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess')
 
     def process(self, resources):
-        # The organization is a tenant singleton, so the matched resources say
-        # nothing beyond "this tenant"; the named location is looked up by name.
+        # resources is ignored: the organization is a tenant singleton.
         location = self.data['location']
         name = location['displayName']
 
