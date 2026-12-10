@@ -83,6 +83,28 @@ class TestGetRequiredPermissions(BaseTest):
             permissions = get_required_permissions_for_endpoint('groups/test-id', method)
             self.assertEqual(permissions, ['Group.ReadWrite.All'])
 
+    def test_write_operations_named_locations(self):
+        """A named location PATCH needs the Conditional Access write scope"""
+        permissions = get_required_permissions_for_endpoint(
+            'identity/conditionalAccess/namedLocations/'
+            '0854951d-5fc0-4eb1-b392-9b2c9d7949c2', 'PATCH')
+        self.assertEqual(
+            permissions, ['Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess'])
+
+    def test_write_operations_named_locations_collection(self):
+        """Creating a named location POSTs the collection, not an id"""
+        permissions = get_required_permissions_for_endpoint(
+            'identity/conditionalAccess/namedLocations', 'POST')
+        self.assertEqual(
+            permissions, ['Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess'])
+
+    def test_read_operations_named_locations(self):
+        """A read of the same endpoint still asks only for read"""
+        permissions = get_required_permissions_for_endpoint(
+            'identity/conditionalAccess/namedLocations/'
+            '0854951d-5fc0-4eb1-b392-9b2c9d7949c2')
+        self.assertEqual(permissions, ['Policy.Read.All'])
+
     def test_write_operations_authentication(self):
         """Test write operations for authentication endpoints"""
         # Note: Due to current implementation, 'users' pattern matches first
