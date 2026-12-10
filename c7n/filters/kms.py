@@ -10,6 +10,11 @@ class KmsRelatedFilter(RelatedResourceFilter):
     Filter a resource by its associated kms key and optionally the aliasname
     of the kms key by using 'c7n:AliasName'
 
+    A key can have more than one alias. When filtering on 'c7n:AliasName',
+    the filter matches if any of the key's aliases matches. Negated
+    operators (``ne``, ``not-equal``, ``ni``, ``not-in``) match only if
+    every alias passes the comparison.
+
     :example:
 
     Match a specific key alias:
@@ -45,6 +50,8 @@ class KmsRelatedFilter(RelatedResourceFilter):
            'operator': {'enum': ['and', 'or']}})
     RelatedResource = "c7n.resources.kms.Key"
     AnnotationKey = "matched-kms-key"
+    AliasKey = "c7n:AliasName"
+    NegatedOps = ('ne', 'not-equal', 'ni', 'not-in')
 
     def get_related(self, resources):
         resource_manager = self.get_resource_manager()
@@ -77,6 +84,26 @@ class KmsRelatedFilter(RelatedResourceFilter):
                 rid = self.alias_to_id.get(rid, rid)
             normalized_ids.add(rid)
         return normalized_ids
+
+    def match(self, i):
+        # A key may have several aliases, but 'c7n:AliasName' only holds the
+        # first one. Evaluate an alias filter against each alias so that
+        # the filter does not depend on alias ordering.
+        aliases = i.get('AliasNames') if i is not None else None
+        if not aliases or len(aliases) < 2 or self._filter_key() != self.AliasKey:
+            return super().match(i)
+        results = (super(KmsRelatedFilter, self).match({**i, self.AliasKey: alias})
+                   for alias in aliases)
+        if self.data.get('op') in self.NegatedOps:
+            return all(results)
+        return any(results)
+
+    def _filter_key(self):
+        if 'key' in self.data:
+            return self.data['key']
+        # shorthand form, e.g. {'c7n:AliasName': 'alias/foo'}
+        if len(self.data) == 1:
+            return next(iter(self.data))
 
     def process(self, resources, event=None):
         self.alias_to_id = self.key_alias_to_key_id()
