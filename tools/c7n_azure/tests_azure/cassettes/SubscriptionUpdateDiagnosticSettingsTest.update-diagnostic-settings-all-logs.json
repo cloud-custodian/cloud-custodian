@@ -89,7 +89,7 @@
                         ],
                         "subscriptionId": "ea42f556-5106-4743-99b0-c129bfa71a47",
                         "tenantId": "00000000-0000-0000-0000-000000000003",
-                        "displayName": "Stacklet Dev 2",
+                        "displayName": "Test Subscription",
                         "state": "Enabled",
                         "subscriptionPolicies": {
                             "locationPlacementId": "Public_2014-09-01",
@@ -207,7 +207,7 @@
                         ],
                         "subscriptionId": "ea42f556-5106-4743-99b0-c129bfa71a47",
                         "tenantId": "00000000-0000-0000-0000-000000000003",
-                        "displayName": "Stacklet Dev 2",
+                        "displayName": "Test Subscription",
                         "state": "Enabled",
                         "subscriptionPolicies": {
                             "locationPlacementId": "Public_2014-09-01",

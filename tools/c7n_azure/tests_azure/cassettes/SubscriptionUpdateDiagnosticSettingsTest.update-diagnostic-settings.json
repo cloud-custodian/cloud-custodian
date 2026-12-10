@@ -14,26 +14,26 @@
                     "message": "OK"
                 },
                 "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: 22C3BF6A43AC4857936F32F05D2FC4A0 Ref B: CHI261140513036 Ref C: 2026-12-09T19:57:53Z"
+                    ],
                     "content-length": [
                         "12"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ],
-                    "cache-control": [
-                        "no-cache"
                     ],
                     "x-cache": [
                         "CONFIG_NOCACHE"
                     ],
-                    "x-msedge-ref": [
-                        "Ref A: BAF5867461D742DB839B43620151E70E Ref B: CH1AA2020603033 Ref C: 2026-11-13T15:09:20Z"
+                    "date": [
+                        "Wed, 09 Dec 2026 19:57:53 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
                     ],
                     "x-ms-ratelimit-remaining-subscription-global-reads": [
                         "3749"
-                    ],
-                    "date": [
-                        "Fri, 13 Nov 2026 15:09:20 GMT"
                     ]
                 },
                 "body": {
@@ -56,26 +56,26 @@
                     "message": "OK"
                 },
                 "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: 3499E11B6D014886B6CBA43A5821F865 Ref B: CHI261140514034 Ref C: 2026-12-09T19:57:55Z"
+                    ],
                     "content-length": [
                         "529"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ],
-                    "cache-control": [
-                        "no-cache"
                     ],
                     "x-cache": [
                         "CONFIG_NOCACHE"
                     ],
-                    "x-msedge-ref": [
-                        "Ref A: 7C464A4991F3457AB47AF1379B65AFF4 Ref B: CH1AA2030814052 Ref C: 2026-11-13T15:09:21Z"
+                    "date": [
+                        "Wed, 09 Dec 2026 19:57:55 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
                     ],
                     "x-ms-ratelimit-remaining-subscription-global-reads": [
                         "3749"
-                    ],
-                    "date": [
-                        "Fri, 13 Nov 2026 15:09:21 GMT"
                     ]
                 },
                 "body": {
@@ -119,26 +119,26 @@
                     "message": "OK"
                 },
                 "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: 7D21C0928E1C4B1C861991C170F495C4 Ref B: CH1AA2020610019 Ref C: 2026-12-09T19:57:55Z"
+                    ],
                     "content-length": [
                         "641"
-                    ],
-                    "x-ms-ratelimit-remaining-subscription-resource-requests": [
-                        "99"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ],
-                    "cache-control": [
-                        "no-cache"
                     ],
                     "x-cache": [
                         "CONFIG_NOCACHE"
                     ],
-                    "x-msedge-ref": [
-                        "Ref A: FA2DF43543A54D249EA76ADB9F7A1D9E Ref B: CHI261140511052 Ref C: 2026-11-13T15:09:21Z"
-                    ],
                     "date": [
-                        "Fri, 13 Nov 2026 15:09:22 GMT"
+                        "Wed, 09 Dec 2026 19:57:56 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-resource-requests": [
+                        "99"
                     ]
                 },
                 "body": {
@@ -180,30 +180,73 @@
             },
             "response": {
                 "status": {
-                    "code": 200,
-                    "message": "OK"
+                    "code": 404,
+                    "message": "Not Found"
                 },
                 "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: EF95F2689D0D47DDADA278C353216BE5 Ref B: CHI261140507036 Ref C: 2026-12-09T19:57:57Z"
+                    ],
                     "content-length": [
-                        "957"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ],
-                    "cache-control": [
-                        "no-cache"
+                        "102"
                     ],
                     "x-cache": [
                         "CONFIG_NOCACHE"
                     ],
-                    "x-msedge-ref": [
-                        "Ref A: E4C1069F0DA6415487FCA1EA1C62A0F4 Ref B: CHI261140502034 Ref C: 2026-11-13T15:09:23Z"
+                    "date": [
+                        "Wed, 09 Dec 2026 19:57:56 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
                     ],
                     "x-ms-ratelimit-remaining-subscription-global-reads": [
                         "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "code": "ResourceNotFound",
+                        "message": "The diagnostic setting 'cctest-sub-diag-update' doesn't exist."
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Insights/diagnosticSettings/cctest-sub-diag-update?api-version=2021-05-01-preview",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: 58F7C46EE8ED4D569344E22EC641F28C Ref B: CHI261140510042 Ref C: 2026-12-09T19:58:07Z"
+                    ],
+                    "content-length": [
+                        "957"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
                     ],
                     "date": [
-                        "Fri, 13 Nov 2026 15:09:22 GMT"
+                        "Wed, 09 Dec 2026 19:58:07 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
                     ]
                 },
                 "body": {
@@ -274,26 +317,26 @@
                     "message": "OK"
                 },
                 "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: 84D116FF15514FC69E5737246EAFB17D Ref B: CHI261140501031 Ref C: 2026-12-09T19:58:08Z"
+                    ],
                     "content-length": [
                         "529"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ],
-                    "cache-control": [
-                        "no-cache"
                     ],
                     "x-cache": [
                         "CONFIG_NOCACHE"
                     ],
-                    "x-msedge-ref": [
-                        "Ref A: 4BB74DDF87D94375BB249122A386FFC2 Ref B: CHI261140513029 Ref C: 2026-11-13T15:09:23Z"
+                    "date": [
+                        "Wed, 09 Dec 2026 19:58:08 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
                     ],
                     "x-ms-ratelimit-remaining-subscription-global-reads": [
                         "3749"
-                    ],
-                    "date": [
-                        "Fri, 13 Nov 2026 15:09:23 GMT"
                     ]
                 },
                 "body": {
@@ -337,26 +380,26 @@
                     "message": "OK"
                 },
                 "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: 2863473DCDA14091ABE0935DE657F7B4 Ref B: CHI261140507040 Ref C: 2026-12-09T19:58:08Z"
+                    ],
                     "content-length": [
                         "969"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ],
-                    "cache-control": [
-                        "no-cache"
                     ],
                     "x-cache": [
                         "CONFIG_NOCACHE"
                     ],
-                    "x-msedge-ref": [
-                        "Ref A: D0E36BD18C0B4D13A87EDB258A63F4A5 Ref B: CH1AA2030814036 Ref C: 2026-11-13T15:09:24Z"
+                    "date": [
+                        "Wed, 09 Dec 2026 19:58:08 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
                     ],
                     "x-ms-ratelimit-remaining-subscription-global-reads": [
                         "3749"
-                    ],
-                    "date": [
-                        "Fri, 13 Nov 2026 15:09:23 GMT"
                     ]
                 },
                 "body": {
@@ -431,26 +474,26 @@
                     "message": "OK"
                 },
                 "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: C0D2E7BD53894DB496B97478534847EE Ref B: CH1AA2020617035 Ref C: 2026-12-09T19:58:09Z"
+                    ],
                     "content-length": [
                         "954"
-                    ],
-                    "x-ms-ratelimit-remaining-subscription-resource-requests": [
-                        "99"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ],
-                    "cache-control": [
-                        "no-cache"
                     ],
                     "x-cache": [
                         "CONFIG_NOCACHE"
                     ],
-                    "x-msedge-ref": [
-                        "Ref A: 28A209426BFD40D3AB29C344F4F12EDE Ref B: CH1AA2030813040 Ref C: 2026-11-13T15:09:24Z"
-                    ],
                     "date": [
-                        "Fri, 13 Nov 2026 15:09:25 GMT"
+                        "Wed, 09 Dec 2026 19:58:10 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-resource-requests": [
+                        "99"
                     ]
                 },
                 "body": {
@@ -521,26 +564,26 @@
                     "message": "OK"
                 },
                 "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: 2013B6B7537B49A48F2481C849D82C21 Ref B: CHI261140502029 Ref C: 2026-12-09T19:58:10Z"
+                    ],
                     "content-length": [
                         "954"
-                    ],
-                    "content-type": [
-                        "application/json; charset=utf-8"
-                    ],
-                    "cache-control": [
-                        "no-cache"
                     ],
                     "x-cache": [
                         "CONFIG_NOCACHE"
                     ],
-                    "x-msedge-ref": [
-                        "Ref A: B2201293F50C4473A90FE8A85AF5281D Ref B: CH1AA2030814029 Ref C: 2026-11-13T15:09:26Z"
+                    "date": [
+                        "Wed, 09 Dec 2026 19:58:10 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
                     ],
                     "x-ms-ratelimit-remaining-subscription-global-reads": [
                         "3749"
-                    ],
-                    "date": [
-                        "Fri, 13 Nov 2026 15:09:26 GMT"
                     ]
                 },
                 "body": {
@@ -611,26 +654,26 @@
                     "message": "OK"
                 },
                 "headers": {
+                    "x-msedge-ref": [
+                        "Ref A: BCF5A8C309424758B34F5072573A1A44 Ref B: CHI261140507029 Ref C: 2026-12-09T19:58:11Z"
+                    ],
                     "content-length": [
                         "0"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "date": [
+                        "Wed, 09 Dec 2026 19:58:11 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
                     ],
                     "x-ms-ratelimit-remaining-subscription-deletes": [
                         "199"
                     ],
                     "x-ms-ratelimit-remaining-subscription-global-deletes": [
                         "2999"
-                    ],
-                    "x-cache": [
-                        "CONFIG_NOCACHE"
-                    ],
-                    "cache-control": [
-                        "no-cache"
-                    ],
-                    "x-msedge-ref": [
-                        "Ref A: DEBA2CA91CFC4E8B803A9DEEB7D7B534 Ref B: CHI261140504062 Ref C: 2026-11-13T15:09:26Z"
-                    ],
-                    "date": [
-                        "Fri, 13 Nov 2026 15:09:28 GMT"
                     ]
                 },
                 "body": {

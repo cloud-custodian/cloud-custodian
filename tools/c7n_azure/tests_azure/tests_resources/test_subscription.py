@@ -426,6 +426,46 @@ class SubscriptionUpdateDiagnosticSettingsTest(SubscriptionDiagnosticSettingsLiv
             ('allLogs', True)]
         assert self._enabled_categories(after) == []
 
+    @arm_template('subscription-diagnostic-settings.json')
+    @strict_cassette('update-diagnostic-settings-stale-listing')
+    def test_stale_listing_recreates_deleted_setting(self):
+        """Documents that a deleted setting still listed is created again.
+
+        For some time after a setting is deleted, Azure can still list it from a
+        replica the delete hasn't reached. The action writes each listed setting
+        with a PUT, which creates a setting that is missing; Azure ignores
+        ``If-Match: *`` on that PUT, so the write can't be limited to settings
+        that exist. A test can't summon a stale replica, so the setting as read
+        before the delete stands in for the listing; every Azure call is real
+        and recorded, and the recorded PUT answers 200 with the setting.
+
+        The action sees only that stand-in, so it can't touch other settings on
+        the subscription, and the test doesn't need the subscription empty.
+        """
+        name = 'cctest-sub-diag-stale'
+        try:
+            self._set_policy(name, _logs(['Administrative'])).run()
+            stale = [{'name': name, 'properties': self._get_setting(name)}]
+            self._delete_setting(name)
+
+            policy = self.load_policy({
+                'name': 'test-sub-update-diagnostic-settings',
+                'resource': 'azure.subscription',
+                'actions': [{'type': 'update-diagnostic-settings',
+                             'logs': _logs(CIS_CATEGORIES)}],
+            }, validate=True)
+            with patch.object(DiagnosticSettingsFilter, 'get_raw_settings',
+                              return_value=stale), \
+                    self.assertLogs('custodian.actions', 'INFO') as logs:
+                resources = policy.run()
+        finally:
+            self._delete_setting(name)
+
+        assert len(resources) == 1
+        assert [r.getMessage() for r in logs.records] == [
+            f"Updated diagnostic setting '{name}' on subscription "
+            f"{self.session.get_subscription_id()}"]
+
 
 class SubscriptionTaggingTest(BaseTest):
     """Functional tests for subscription tagging actions"""

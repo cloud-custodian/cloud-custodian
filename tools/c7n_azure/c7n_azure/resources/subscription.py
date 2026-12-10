@@ -289,6 +289,12 @@ class SubscriptionUpdateDiagnosticSettings(BaseAction):
     a destination can't both send the same category. If a write fails, the
     remaining settings are still processed, then the action raises.
 
+    Azure can go on listing a deleted setting for some time after the delete.
+    Each setting is written with a PUT, which creates a setting that is missing,
+    so a setting deleted shortly before the action runs can be re-created. Azure
+    ignores ``If-Match: *`` on these writes, so the PUT can't be made to update
+    only. If the setting's destination was deleted too, the write fails instead.
+
     The caller needs ``Microsoft.Insights/diagnosticSettings/read`` and
     ``Microsoft.Insights/diagnosticSettings/write`` on the subscription.
 
