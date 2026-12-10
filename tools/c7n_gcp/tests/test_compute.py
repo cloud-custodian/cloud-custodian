@@ -1193,6 +1193,21 @@ class ProjectTest(BaseTest):
         self.assertEqual(len(resources), 1)
         self.assertEqual(resources[0]['name'], project_id)
 
+    def test_recommend_api_error_is_raised(self):
+        # A Recommender API that is disabled or denied fails the policy
+        # instead of matching no resources.
+        factory = self.replay_flight_data(
+            'project-recommend-api-disabled', project_id='cloud-custodian')
+        p = self.load_policy({
+            'name': 'project-recommend-api-disabled',
+            'resource': 'gcp.compute-project',
+            'filters': [{'type': 'recommend',
+                         'id': 'google.compute.commitment.UsageCommitmentRecommender'}]},
+            session_factory=factory)
+        with self.assertRaises(HttpError) as cm:
+            p.run()
+        self.assertEqual(cm.exception.resp.status, 403)
+
 
 class TestInstanceGroupManager(BaseTest):
 
