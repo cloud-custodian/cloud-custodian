@@ -3,12 +3,58 @@
 
 import logging
 
+import requests
+
+from c7n.actions import BaseAction
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.filters import Filter, ValueFilter
 from c7n.utils import type_schema
 from c7n_azure.provider import resources
 from c7n_azure.graph_utils import GraphResourceManager, GraphTypeInfo, GraphSource
 
 log = logging.getLogger('custodian.azure.entraid.named_locations')
+
+# Properties Microsoft Graph documents as updatable, keyed by named location
+# subtype. The subtype fixes both the discriminator the request body must carry
+# and the properties Graph will accept, so a new subtype is one entry here: the
+# action's schema and its runtime check are both derived from this table.
+#
+# Graph also has privateLinkNamedLocation and compliantNetworkNamedLocation.
+# Neither documents updatable properties, so they are deliberately absent and
+# the action skips them rather than guessing at a request body.
+NAMED_LOCATION_PROPERTIES = {
+    '#microsoft.graph.ipNamedLocation': {
+        'displayName': {'type': 'string'},
+        'isTrusted': {'type': 'boolean'},
+        'ipRanges': {
+            'type': 'array',
+            'minItems': 1,
+            'items': {
+                'type': 'object',
+                'required': ['@odata.type', 'cidrAddress'],
+                'additionalProperties': False,
+                'properties': {
+                    '@odata.type': {'enum': [
+                        '#microsoft.graph.iPv4CidrRange',
+                        '#microsoft.graph.iPv6CidrRange',
+                    ]},
+                    'cidrAddress': {'type': 'string'},
+                },
+            },
+        },
+    },
+    '#microsoft.graph.countryNamedLocation': {
+        'displayName': {'type': 'string'},
+        'countriesAndRegions': {
+            'type': 'array',
+            'minItems': 1,
+            'items': {'type': 'string'},
+        },
+        'includeUnknownCountriesAndRegions': {'type': 'boolean'},
+    },
+}
+
+NAMED_LOCATIONS_ENDPOINT = 'identity/conditionalAccess/namedLocations'
 
 
 @resources.register('entraid-named-location')
@@ -238,3 +284,146 @@ class CountriesCountFilter(ValueFilter):
         # Filter out non-country locations before applying the value filter
         country_locations = [r for r in resources if r.get('c7n:IsCountryLocation')]
         return super(CountriesCountFilter, self).process(country_locations, event)
+
+
+# BaseAction, not AzureBaseAction: AzureBaseAction logs and swallows per-resource
+# errors outside pytest, so a tenant where every PATCH is refused would report
+# success with the locations unchanged. Same reasoning as vnet.py SetFlowLog,
+# which overrides _process_resources to get back the behaviour below. Its
+# threading and its resource-group log line buy nothing for a Graph resource.
+@EntraIDNamedLocation.action_registry.register('update')
+class UpdateNamedLocation(BaseAction):
+    """Update an EntraID named location through Microsoft Graph.
+
+    Property names follow the Microsoft Graph named location resource. Only
+    supplied properties are updated; anything left out keeps its current value.
+    Works on both IP-based and country-based named locations.
+
+    A location whose type does not accept a supplied property is skipped and
+    logged; add a ``location-type`` filter to target one kind. Graph accepts a
+    property the subtype does not have and silently ignores it, returning
+    success, so without the skip an update would report that it had changed
+    something it had not.
+
+    ``ipRanges`` and ``countriesAndRegions`` replace the whole collection: Graph
+    keeps only what the request carries, so an entry left out is removed. Omit
+    them to leave the existing entries alone.
+
+    ``isTrusted`` tells Conditional Access it may relax controls for that
+    network.
+
+    Permissions: Policy.Read.All and Policy.ReadWrite.ConditionalAccess
+
+    :example:
+
+    Trust one named location the organization has approved:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: trust-corporate-network
+            resource: azure.entraid-named-location
+            filters:
+              - type: value
+                key: displayName
+                value: Corporate trusted network
+              - type: value
+                key: isTrusted
+                value: false
+            actions:
+              - type: update
+                properties:
+                  isTrusted: true
+
+    :example:
+
+    Stop counting unknown countries as part of a country named location:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: exclude-unknown-countries
+            resource: azure.entraid-named-location
+            filters:
+              - type: location-type
+                location-type: countryNamedLocation
+              - type: value
+                key: includeUnknownCountriesAndRegions
+                value: true
+            actions:
+              - type: update
+                properties:
+                  includeUnknownCountriesAndRegions: false
+    """
+
+    schema = type_schema(
+        'update',
+        required=['properties'],
+        # anyOf rather than oneOf: displayName is valid on both subtypes and so
+        # matches both branches, which oneOf rejects. Each branch sets
+        # additionalProperties false, so a body mixing IP and country
+        # properties matches neither and is refused at policy load.
+        properties={'anyOf': [
+            {
+                'type': 'object',
+                'minProperties': 1,
+                'additionalProperties': False,
+                'properties': subtype_properties,
+            }
+            for subtype_properties in NAMED_LOCATION_PROPERTIES.values()
+        ]},
+    )
+    permissions = ('Policy.Read.All', 'Policy.ReadWrite.ConditionalAccess')
+
+    def validate(self):
+        # c7n accepts a bare action name as shorthand, which bypasses the
+        # schema's required properties, so this is the only place a policy
+        # written as "actions: [update]" can be refused.
+        if not self.data.get('properties'):
+            raise PolicyValidationError(
+                f"update action requires 'properties' on {self.manager.data}")
+        return self
+
+    def process(self, resources):
+        properties = self.data['properties']
+        supplied = set(properties)
+        changed = sorted(supplied)
+        failed = []
+
+        for resource in resources:
+            location_id = resource.get('id')
+            odata_type = resource.get('@odata.type', '')
+            updatable = NAMED_LOCATION_PROPERTIES.get(odata_type)
+
+            if updatable is None:
+                log.warning(
+                    f"Skipping named location {location_id}: "
+                    f"unsupported type {odata_type or 'unknown'}")
+                continue
+
+            unsupported = supplied - updatable.keys()
+            if unsupported:
+                log.warning(
+                    f"Skipping named location {location_id}: "
+                    f"{odata_type} does not accept {sorted(unsupported)}")
+                continue
+
+            body = dict(properties)
+            # Graph requires the subtype discriminator in the body of every PATCH
+            body['@odata.type'] = odata_type
+
+            try:
+                self.manager.make_graph_request(
+                    f"{NAMED_LOCATIONS_ENDPOINT}/{location_id}",
+                    method='PATCH', data=body)
+            except (requests.exceptions.RequestException, ValueError):
+                # Keep going: one rejected location should not strand the rest
+                log.exception(f"Failed to update named location {location_id}")
+                failed.append(str(location_id))
+                continue
+
+            log.info(f"Updated named location {location_id}: {changed}")
+
+        if failed:
+            raise PolicyExecutionError(
+                f"Failed to update named locations: {', '.join(failed)}")
