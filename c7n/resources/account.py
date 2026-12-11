@@ -12,7 +12,7 @@ from dateutil.parser import parse as parse_date
 from dateutil.tz import tzutc
 
 from c7n.actions import ActionRegistry, BaseAction
-from c7n.exceptions import PolicyValidationError
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.filters import Filter, FilterRegistry, ValueFilter
 from c7n.filters.kms import KmsRelatedFilter
 from c7n.filters.multiattr import MultiAttrFilter
@@ -173,18 +173,44 @@ class MacieEnabled(ValueFilter):
 
     Gets the macie session info for the account, and
     the macie adminstrator account for the current account if
-    configured.
+    configured. With ``automated-discovery: true`` the automated
+    sensitive data discovery configuration is also fetched into
+    ``automatedDiscovery`` (empty when macie is not enabled).
+
+    :example:
+
+    .. code-block:: yaml
+
+            policies:
+              - name: macie-automated-discovery-disabled
+                resource: aws.account
+                filters:
+                  - type: check-macie
+                    automated-discovery: true
+                    key: automatedDiscovery.status
+                    value: ENABLED
+                    op: ne
     """
 
-    schema = type_schema('check-macie', rinherit=ValueFilter.schema)
+    schema = type_schema(
+        'check-macie', rinherit=ValueFilter.schema,
+        **{'automated-discovery': {'type': 'boolean'}})
     schema_alias = False
     annotation_key = 'c7n:macie'
     annotate = False
     permissions = ('macie2:GetMacieSession', 'macie2:GetAdministratorAccount',)
 
+    def get_permissions(self):
+        perms = list(self.permissions)
+        if self.data.get('automated-discovery'):
+            perms.append('macie2:GetAutomatedDiscoveryConfiguration')
+        return perms
+
     def process(self, resources, event=None):
 
-        if self.annotation_key not in resources[0]:
+        info = resources[0].get(self.annotation_key)
+        if info is None or (
+                self.data.get('automated-discovery') and 'automatedDiscovery' not in info):
             self.get_macie_info(resources[0])
 
         if super().process([resources[0][self.annotation_key]]):
@@ -210,6 +236,12 @@ class MacieEnabled(ValueFilter):
         else:
             info['master'] = minfo
         info['administrator'] = info['master']
+
+        if self.data.get('automated-discovery'):
+            info['automatedDiscovery'] = {}
+            if info.get('status') in ('ENABLED', 'PAUSED'):
+                info['automatedDiscovery'] = client.get_automated_discovery_configuration()
+                info['automatedDiscovery'].pop('ResponseMetadata')
         account[self.annotation_key] = info
 
 
@@ -625,6 +657,145 @@ class AccessAnalyzer(ValueFilter):
         return matched_analyzers and resources or []
 
 
+@actions.register('set-access-analyzer')
+class SetAccessAnalyzer(BaseAction):
+    """Enable or delete an external access analyzer in the policy's account and region.
+
+    ``enabled`` defaults to ``true`` and ensures an analyzer is present.
+    ``analyzer-type`` defaults to ``ACCOUNT`` and also supports ``ORGANIZATION``.
+    Organization analyzers require the management or delegated administrator
+    account, with trusted access to IAM Access Analyzer already enabled.
+
+    When enabled, an existing analyzer of the requested type in the region is left unchanged,
+    regardless of its name, including its tags and archive rules. Non-active
+    analyzers are logged with their status and status reason; they are not
+    replaced. When enabled, the configured name is used only when creating an analyzer.
+    When creation is needed, a name already used by a different type raises an error.
+    This action does not create unused-access or internal-access analyzers.
+    ``archive-rules`` accepts the ``ruleName`` and ``filter`` fields from the
+    Access Analyzer ``CreateAnalyzer`` API.
+
+    With ``enabled: false``, only the analyzer with the configured ``analyzer-name``
+    is deleted, after checking that its type matches ``analyzer-type``. A different
+    type raises an error; a missing analyzer is a no-op. Other analyzers are left
+    unchanged. Deleting an analyzer permanently deletes all of its findings and
+    cannot be undone. ``tags`` and ``archive-rules`` apply only to creation.
+    This action does not update existing analyzers; AWS ``UpdateAnalyzer`` does
+    not support external access analyzers.
+
+    IAM Access Analyzer creates its service-linked role automatically when needed.
+    Creation therefore needs ``iam:CreateServiceLinkedRole`` for
+    ``access-analyzer.amazonaws.com``, ``access-analyzer:ListAnalyzers`` and
+    ``access-analyzer:CreateAnalyzer``, plus ``access-analyzer:TagResource`` when
+    tags are supplied. Deletion needs only ``access-analyzer:ListAnalyzers`` and
+    ``access-analyzer:DeleteAnalyzer``.
+
+    :example:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: enable-missing-access-analyzer
+            resource: aws.account
+            filters:
+              - not:
+                  - type: access-analyzer
+                    key: "[type, status]"
+                    value: [ACCOUNT, ACTIVE]
+            actions:
+              - type: set-access-analyzer
+                enabled: true
+                analyzer-name: custodian-external-access
+                analyzer-type: ACCOUNT
+                tags:
+                  Owner: Security
+
+          - name: delete-named-access-analyzer
+            resource: aws.account
+            actions:
+              - type: set-access-analyzer
+                enabled: false
+                analyzer-name: custodian-external-access
+                analyzer-type: ACCOUNT
+    """
+
+    schema = type_schema(
+        'set-access-analyzer', required=['analyzer-name'], **{
+            'enabled': {'type': 'boolean', 'default': True},
+            'analyzer-name': {'type': 'string', 'minLength': 1, 'maxLength': 255,
+                              'pattern': '^[A-Za-z][A-Za-z0-9_.-]*$'},
+            'analyzer-type': {'enum': ['ACCOUNT', 'ORGANIZATION']},
+            'archive-rules': {'type': 'array', 'items': {'type': 'object'}},
+            'tags': {'type': 'object', 'additionalProperties': {'type': 'string'}},
+        })
+    permissions = (
+        'access-analyzer:ListAnalyzers', 'access-analyzer:CreateAnalyzer',
+        'iam:CreateServiceLinkedRole')
+
+    def get_permissions(self):
+        if not self.data.get('enabled', True):
+            return ('access-analyzer:ListAnalyzers', 'access-analyzer:DeleteAnalyzer')
+        if self.data.get('tags'):
+            return self.permissions + ('access-analyzer:TagResource',)
+        return self.permissions
+
+    def get_params(self):
+        params = {
+            'analyzerName': self.data['analyzer-name'],
+            'type': self.data.get('analyzer-type', 'ACCOUNT'),
+        }
+        for key, api_key in (('archive-rules', 'archiveRules'), ('tags', 'tags')):
+            if key in self.data:
+                params[api_key] = self.data[key]
+        return params
+
+    def validate(self):
+        if self.data.get('enabled', True):
+            shape_validate(self.get_params(), 'CreateAnalyzerRequest', 'accessanalyzer')
+        return self
+
+    def process(self, resources):
+        client = local_session(self.manager.session_factory).client('accessanalyzer')
+        params = self.get_params()
+        analyzers = []
+        list_params = {}
+        while True:
+            response = self.manager.retry(client.list_analyzers, **list_params)
+            analyzers.extend(response['analyzers'])
+            if not response.get('nextToken'):
+                break
+            list_params['nextToken'] = response['nextToken']
+        if not self.data.get('enabled', True):
+            for analyzer in analyzers:
+                if analyzer['name'] != params['analyzerName']:
+                    continue
+                if analyzer['type'] != params['type']:
+                    raise PolicyExecutionError(
+                        "Access analyzer %s already has type %s, requested %s" % (
+                            params['analyzerName'], analyzer['type'], params['type']))
+                self.manager.retry(
+                    client.delete_analyzer, analyzerName=params['analyzerName'],
+                    ignore_err_codes=('ResourceNotFoundException',))
+                return
+            return
+        existing = [a for a in analyzers if a['type'] == params['type']]
+        if existing:
+            for analyzer in existing:
+                log = self.log.info if analyzer['status'] == 'ACTIVE' else self.log.warning
+                log(
+                    "Access analyzer %s of type %s already exists with status %s "
+                    "(reason: %s); skipping creation",
+                    analyzer['name'], analyzer['type'], analyzer['status'],
+                    analyzer.get('statusReason', {}).get('code', 'unspecified'))
+            return
+        for analyzer in analyzers:
+            if analyzer['name'] == params['analyzerName']:
+                raise PolicyExecutionError(
+                    "Access analyzer %s already has type %s, requested %s" % (
+                        params['analyzerName'], analyzer['type'], params['type']))
+        self.manager.retry(client.create_analyzer, **params)
+
+
 @filters.register('password-policy')
 class AccountPasswordPolicy(ValueFilter):
     """Check an account's password policy.
@@ -850,10 +1021,10 @@ class ServiceLimit(Filter):
     def validate(self):
         region = self.manager.data.get('region', '')
         if len(self.global_services.intersection(self.data.get('services', []))):
-            if region != 'us-east-1':
+            if region != get_support_region(self.manager):
                 raise PolicyValidationError(
-                    "Global services: %s must be targeted in us-east-1 on the policy"
-                    % ', '.join(self.global_services))
+                    "Global services: %s must be targeted in %s on the policy"
+                    % (', '.join(self.global_services), get_support_region(self.manager)))
         return self
 
     @classmethod
@@ -935,10 +1106,11 @@ class ServiceLimit(Filter):
             return []
 
         # trim to only results for this region
+        support_region = get_support_region(self.manager)
         results['flaggedResources'] = [
             r
             for r in results.get('flaggedResources', [])
-            if r['metadata'][0] == region or (r['metadata'][0] == '-' and region == 'us-east-1')
+            if r['metadata'][0] == region or (r['metadata'][0] == '-' and region == support_region)
         ]
 
         # save all raw limit results to the account resource
@@ -1840,6 +2012,72 @@ class AmiBlockPublicAccess(Filter):
         return results
 
 
+@filters.register('payment-cryptography-replication-regions')
+class PaymentCryptographyReplicationRegions(Filter):
+    """Filter an account by its Payment Cryptography default key
+    replication regions.
+
+    The enabled replication regions are recorded on the account resource
+    under the ``c7n:payment-cryptography-replication-regions`` annotation.
+
+    :param state: Whether default key replication should be enabled.
+        When ``true`` (default), the account matches only if at least one
+        replication region is enabled. When ``false``, the account matches
+        only if no replication regions are enabled.
+    :param regions: Optional list of replication regions to check for.
+        Only evaluated when ``state`` is ``true``.
+    :param match: How ``regions`` are compared against the account's
+        enabled replication regions. ``all`` (default) requires every
+        listed region to be enabled; ``any`` requires at least one.
+
+    :example:
+
+    .. code-block:: yaml
+
+       policies:
+         - name: pmtcrypt-default-replication-regions
+           resource: aws.account
+           filters:
+            - type: payment-cryptography-replication-regions
+              state: true
+              regions: ["us-west-2", "eu-west-1"]
+              match: all
+    """
+
+    annotation_key = 'c7n:payment-cryptography-replication-regions'
+    schema = type_schema(
+        'payment-cryptography-replication-regions',
+        state={'type': 'boolean', 'default': True},
+        regions={'type': 'array', 'items': {'type': 'string'}},
+        match={'enum': ['all', 'any'], 'default': 'all'})
+    permissions = ('payment-cryptography:GetDefaultKeyReplicationRegions',)
+
+    def process(self, resources, event=None):
+        state = self.data.get('state', True)
+        required = self.data.get('regions')
+        match = self.data.get('match', 'all')
+
+        client = local_session(
+            self.manager.session_factory).client('payment-cryptography')
+        enabled = client.get_default_key_replication_regions().get(
+            'EnabledReplicationRegions', [])
+
+        for r in resources:
+            r[self.annotation_key] = enabled
+
+        if bool(enabled) != state:
+            return []
+
+        if state and required:
+            enabled_set = set(enabled)
+            if match == 'all' and not enabled_set.issuperset(required):
+                return []
+            if match == 'any' and enabled_set.isdisjoint(required):
+                return []
+
+        return resources
+
+
 class GlueCatalogEncryptionEnabled(MultiAttrFilter):
     """ Filter glue catalog by its glue encryption status and KMS key
 
@@ -2477,6 +2715,60 @@ class BedrockModelInvocationLogging(ListItemFilter):
         return item_values
 
 
+@filters.register('iot-logging')
+class IoTLogging(ValueFilter):
+    """Check account level IoT logging configuration
+
+    IoT device activity logs are delivered to CloudWatch Logs. On top of the
+    fields returned by GetV2LoggingOptions, an extra key, loggingConfigured,
+    is set to true or false to signify whether logging has been configured for
+    the account at all. No other fields are present when it is false, so match
+    on loggingConfigured rather than on a missing field.
+
+    :example:
+
+    .. code-block:: yaml
+
+            policies:
+              - name: iot-logging-not-enabled
+                resource: account
+                filters:
+                  - or:
+                    - type: iot-logging
+                      key: loggingConfigured
+                      value: false
+                    - type: iot-logging
+                      key: disableAllLogs
+                      value: true
+                    - type: iot-logging
+                      key: defaultLogLevel
+                      value: DISABLED
+    """
+    annotation_key = 'c7n:IoTLogging'
+    annotate = False
+    schema = type_schema('iot-logging', rinherit=ValueFilter.schema)
+    schema_alias = False
+    permissions = ('iot:GetV2LoggingOptions',)
+
+    def process(self, resources, event=None):
+        self.augment([r for r in resources if self.annotation_key not in r])
+        return super().process(resources, event)
+
+    def augment(self, resources):
+        client = local_session(self.manager.session_factory).client('iot')
+        for r in resources:
+            try:
+                options = client.get_v2_logging_options()
+                options.pop('ResponseMetadata', None)
+                options['loggingConfigured'] = True
+            except client.exceptions.NotConfiguredException:
+                options = {'loggingConfigured': False}
+            r[self.annotation_key] = options
+
+    def __call__(self, r):
+        return super().__call__(r[self.annotation_key])
+
+
 @actions.register('set-bedrock-model-invocation-logging')
 class SetBedrockModelInvocationLogging(BaseAction):
     """Set Bedrock Model Invocation Logging Configuration on an account.
@@ -2539,6 +2831,173 @@ class SetBedrockModelInvocationLogging(BaseAction):
             client.put_model_invocation_logging_configuration(loggingConfig=params)
         else:
             client.delete_model_invocation_logging_configuration()
+
+
+@filters.register('bedrock-data-retention')
+class BedrockDataRetention(ValueFilter):
+    """Filter on the account level Bedrock data retention mode in the current region.
+
+    Valid modes are default, none, aws_review, provider_data_share and inherit.
+    An account where the mode has never been set returns inherit.
+
+    :example:
+
+    .. code-block:: yaml
+
+            policies:
+              - name: bedrock-data-retention-not-zero
+                resource: account
+                filters:
+                  - type: bedrock-data-retention
+                    key: mode
+                    op: ne
+                    value: none
+    """
+    annotation_key = 'c7n:BedrockDataRetention'
+    annotate = False
+    schema = type_schema('bedrock-data-retention', rinherit=ValueFilter.schema)
+    schema_alias = False
+    permissions = ('bedrock:GetAccountDataRetention',)
+
+    def process(self, resources, event=None):
+        self.augment([r for r in resources if self.annotation_key not in r])
+        return super().process(resources, event)
+
+    def augment(self, resources):
+        client = local_session(self.manager.session_factory).client('bedrock')
+        for r in resources:
+            retention = self.manager.retry(client.get_account_data_retention)
+            retention.pop('ResponseMetadata', None)
+            r[self.annotation_key] = retention
+
+    def __call__(self, r):
+        return super().__call__(r[self.annotation_key])
+
+
+@filters.register('appstream-usage-reports')
+class AppStreamUsageReports(ValueFilter):
+    """Filter on the AppStream usage report subscription in the current region.
+
+    An account without a subscription is annotated with an empty object.
+
+    :example:
+
+    .. code-block:: yaml
+
+            policies:
+              - name: appstream-usage-reports-disabled
+                resource: account
+                filters:
+                  - type: appstream-usage-reports
+                    key: S3BucketName
+                    value: absent
+    """
+    annotation_key = 'c7n:AppStreamUsageReports'
+    annotate = False
+    schema = type_schema('appstream-usage-reports', rinherit=ValueFilter.schema)
+    schema_alias = False
+    permissions = ('appstream:DescribeUsageReportSubscriptions',)
+
+    def process(self, resources, event=None):
+        self.augment([r for r in resources if self.annotation_key not in r])
+        return super().process(resources, event)
+
+    def augment(self, resources):
+        client = local_session(self.manager.session_factory).client('appstream')
+        for r in resources:
+            subscriptions = self.manager.retry(
+                client.describe_usage_report_subscriptions).get(
+                    'UsageReportSubscriptions', [])
+            r[self.annotation_key] = subscriptions[0] if subscriptions else {}
+
+    def __call__(self, r):
+        return super().__call__(r[self.annotation_key])
+
+
+@filters.register('sms-voice-account-attributes')
+class SmsVoiceAccountAttributes(ValueFilter):
+    """Filter on End User Messaging SMS account attributes for the region,
+    as a mapping of attribute name to value (``ACCOUNT_TIER``,
+    ``DEFAULT_PROTECT_CONFIGURATION_ID``).
+
+    :example:
+
+    Find accounts without a default protect configuration
+
+    .. code-block:: yaml
+
+            policies:
+              - name: sms-voice-no-default-protect-configuration
+                resource: account
+                filters:
+                  - type: sms-voice-account-attributes
+                    key: DEFAULT_PROTECT_CONFIGURATION_ID
+                    value: empty
+    """
+
+    annotation_key = 'c7n:SmsVoiceAccountAttributes'
+    annotate = False
+    schema = type_schema('sms-voice-account-attributes', rinherit=ValueFilter.schema)
+    schema_alias = False
+    permissions = ('sms-voice:DescribeAccountAttributes',)
+
+    def process(self, resources, event=None):
+        client = local_session(self.manager.session_factory).client('pinpoint-sms-voice-v2')
+        for r in resources:
+            if self.annotation_key not in r:
+                attrs = self.manager.retry(
+                    client.describe_account_attributes).get('AccountAttributes', [])
+                r[self.annotation_key] = {a['Name']: a['Value'] for a in attrs}
+        return super().process(resources, event)
+
+    def __call__(self, r):
+        return super().__call__(r[self.annotation_key])
+
+
+@filters.register('sms-voice-spend-limits')
+class SmsVoiceSpendLimits(ValueFilter):
+    """Filter on End User Messaging monthly spend limits for the region, keyed
+    by limit name (eg. ``TEXT_MESSAGE_MONTHLY_SPEND_LIMIT``), each with
+    ``EnforcedLimit``, ``MaxLimit`` and ``Overridden``.
+
+    :example:
+
+    Find accounts that haven't overridden the SMS, MMS and voice spend limits
+
+    .. code-block:: yaml
+
+            policies:
+              - name: sms-voice-spend-limits-not-overridden
+                resource: account
+                filters:
+                  - or:
+                    - type: sms-voice-spend-limits
+                      key: TEXT_MESSAGE_MONTHLY_SPEND_LIMIT.Overridden
+                      value: false
+                    - type: sms-voice-spend-limits
+                      key: MEDIA_MESSAGE_MONTHLY_SPEND_LIMIT.Overridden
+                      value: false
+                    - type: sms-voice-spend-limits
+                      key: VOICE_MESSAGE_MONTHLY_SPEND_LIMIT.Overridden
+                      value: false
+    """
+
+    annotation_key = 'c7n:SmsVoiceSpendLimits'
+    annotate = False
+    schema = type_schema('sms-voice-spend-limits', rinherit=ValueFilter.schema)
+    schema_alias = False
+    permissions = ('sms-voice:DescribeSpendLimits',)
+
+    def process(self, resources, event=None):
+        client = local_session(self.manager.session_factory).client('pinpoint-sms-voice-v2')
+        for r in resources:
+            if self.annotation_key not in r:
+                limits = self.manager.retry(client.describe_spend_limits).get('SpendLimits', [])
+                r[self.annotation_key] = {lim['Name']: lim for lim in limits}
+        return super().process(resources, event)
+
+    def __call__(self, r):
+        return super().__call__(r[self.annotation_key])
 
 
 @filters.register('ec2-metadata-defaults')

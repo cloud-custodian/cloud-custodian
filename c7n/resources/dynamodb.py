@@ -5,6 +5,7 @@ from botocore.exceptions import ClientError
 from concurrent.futures import as_completed
 
 from c7n.actions import BaseAction, ModifyVpcSecurityGroupsAction
+from c7n.exceptions import PolicyValidationError
 from c7n.filters.kms import KmsRelatedFilter
 from c7n.filters.iamaccess import CrossAccountAccessFilter
 from c7n import query
@@ -72,6 +73,73 @@ class Table(query.QueryResourceManager):
 class KmsFilter(KmsRelatedFilter):
 
     RelatedIdsExpression = 'SSEDescription.KMSMasterKeyArn'
+
+
+@Table.filter_registry.register('import-summary')
+class ImportSummaryFilter(ValueFilter):
+    """Filter for DynamoDB table imports.
+
+    Fetches import summaries for each table and allows filtering
+    on the import summary details.
+
+    :example:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: dynamodb-imports-in-progress
+            resource: aws.dynamodb-table
+            filters:
+              - type: import-summary
+                key: ImportStatus
+                value: IN_PROGRESS
+          - name: dynamodb-imports-failed
+            resource: aws.dynamodb-table
+            filters:
+              - type: import-summary
+                key: ImportStatus
+                value: FAILED
+    """
+
+    annotation_key = 'c7n:ImportSummary'
+    schema = type_schema('import-summary', rinherit=ValueFilter.schema)
+    permissions = ('dynamodb:ListImports',)
+
+    def process(self, resources, event=None):
+        unannotated = [r for r in resources if self.annotation_key not in r]
+        if unannotated:
+            self.augment(unannotated)
+
+        results = []
+        for r in resources:
+            summaries = r.get(self.annotation_key, [])
+            matched = [summary for summary in summaries if self.match(summary)]
+            if matched:
+                r[self.annotation_key] = matched
+                results.append(r)
+
+        return results
+
+    def augment(self, resources):
+        client = local_session(self.manager.session_factory).client('dynamodb')
+
+        for table in resources:
+            summaries = []
+            next_token = None
+
+            while True:
+                params = {'TableArn': table['TableArn']}
+                if next_token:
+                    params['NextToken'] = next_token
+
+                response = client.list_imports(**params)
+                summaries.extend(response.get('ImportSummaryList', []))
+                next_token = response.get('NextToken')
+
+                if not next_token:
+                    break
+
+            table[self.annotation_key] = summaries
 
 
 @Table.filter_registry.register('continuous-backup')
@@ -169,6 +237,78 @@ class HasStatementTable(HasStatementFilter):
         return super().process(resources)
 
 
+@Table.filter_registry.register('export-description')
+class ExportDescriptionFilter(ValueFilter):
+    """Filter for DynamoDB table exports.
+
+    Fetches export descriptions for each table and allows filtering
+    on the export description details.
+
+    :example:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: dynamodb-exports-in-progress
+            resource: aws.dynamodb-table
+            filters:
+              - type: export-description
+                key: ExportStatus
+                value: IN_PROGRESS
+          - name: dynamodb-exports-failed
+            resource: aws.dynamodb-table
+            filters:
+              - type: export-description
+                key: ExportStatus
+                value: FAILED
+    """
+
+    annotation_key = 'c7n:ExportDescription'
+    schema = type_schema('export-description', rinherit=ValueFilter.schema)
+    permissions = ('dynamodb:ListExports', 'dynamodb:DescribeExport',)
+
+    def process(self, resources, event=None):
+        unannotated = [r for r in resources if self.annotation_key not in r]
+        if unannotated:
+            self.augment(unannotated)
+
+        results = []
+        for r in resources:
+            exports = r.get(self.annotation_key, [])
+            matched = [export for export in exports if self.match(export)]
+            if matched:
+                r[self.annotation_key] = matched
+                results.append(r)
+
+        return results
+
+    def augment(self, resources):
+        client = local_session(self.manager.session_factory).client('dynamodb')
+
+        for table in resources:
+            exports = []
+            next_token = None
+
+            while True:
+                params = {'TableArn': table['TableArn']}
+                if next_token:
+                    params['NextToken'] = next_token
+
+                response = client.list_exports(**params)
+
+                for export_summary in response.get('ExportSummaries', []):
+                    export_details = client.describe_export(
+                        ExportArn=export_summary['ExportArn'])
+                    exports.append(export_details.get('ExportDescription', {}))
+
+                next_token = response.get('NextToken')
+
+                if not next_token:
+                    break
+
+            table[self.annotation_key] = exports
+
+
 @Table.action_registry.register('set-continuous-backup')
 class TableContinuousBackupAction(BaseAction):
     """Set continuous backups and point in time recovery (PITR) on a dynamodb table.
@@ -188,12 +328,37 @@ class TableContinuousBackupAction(BaseAction):
                 actions:
                   - type: set-continuous-backup
 
+    The point in time recovery period can also be set, in days (1 to 35).
+    When it isn't specified, DynamoDB uses its default of 35 days.
+
+    .. code-block:: yaml
+
+            policies:
+              - name: dynamodb-continuous-backups-14-day-recovery
+                resource: aws.dynamodb-table
+                filters:
+                  - type: continuous-backup
+                    key: PointInTimeRecoveryDescription.PointInTimeRecoveryStatus
+                    op: eq
+                    value: DISABLED
+                actions:
+                  - type: set-continuous-backup
+                    recovery-period: 14
+
     """
     valid_status = ('ACTIVE',)
     schema = type_schema(
         'set-continuous-backup',
-        state={'type': 'boolean', 'default': True})
+        state={'type': 'boolean', 'default': True},
+        **{'recovery-period': {'type': 'integer', 'minimum': 1, 'maximum': 35}})
     permissions = ('dynamodb:UpdateContinuousBackups',)
+
+    def validate(self):
+        if 'recovery-period' in self.data and not self.data.get('state', True):
+            raise PolicyValidationError(
+                "recovery-period can't be set when disabling continuous backups "
+                "(state: false) in %s" % (self.manager.data,))
+        return self
 
     def process(self, resources):
         resources = self.filter_resources(
@@ -201,13 +366,14 @@ class TableContinuousBackupAction(BaseAction):
         if not len(resources):
             return
         client = local_session(self.manager.session_factory).client('dynamodb')
+        spec = {'PointInTimeRecoveryEnabled': self.data.get('state', True)}
+        if 'recovery-period' in self.data:
+            spec['RecoveryPeriodInDays'] = self.data['recovery-period']
         for r in resources:
             try:
                 client.update_continuous_backups(
                     TableName=r['TableName'],
-                    PointInTimeRecoverySpecification={
-                        'PointInTimeRecoveryEnabled': self.data.get('state', True)
-                    })
+                    PointInTimeRecoverySpecification=dict(spec))
             except client.exceptions.TableNotFoundException:
                 continue
 

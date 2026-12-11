@@ -3,6 +3,7 @@
 """Provide basic caching services to avoid extraneous queries over
 multiple policies on the same resource type.
 """
+import copy
 import pickle  # nosec nosemgrep
 
 from datetime import datetime, timedelta
@@ -69,6 +70,10 @@ class NullCache(Cache):
 
 class InMemoryCache(Cache):
     # Running in a temporary environment, so keep as a cache.
+    #
+    # Filters annotate resources in place (e.g. c7n:MatchedFilters), so
+    # store and return copies, like SqlKvCache's pickle round trip, to keep
+    # one policy's annotations from leaking into another policy's results.
 
     __shared_state = {}
 
@@ -80,10 +85,10 @@ class InMemoryCache(Cache):
         return True
 
     def get(self, key):
-        return self.data.get(encode(key))
+        return copy.deepcopy(self.data.get(encode(key)))
 
     def save(self, key, data):
-        self.data[encode(key)] = data
+        self.data[encode(key)] = copy.deepcopy(data)
 
     def size(self):
         return sum(map(len, self.data.values()))
@@ -156,11 +161,16 @@ class SqlKvCache(Cache):
             return pickle.loads(value)  # nosec nosemgrep
 
     def save(self, key, data, timestamp=None):
-        with self.conn as cursor:
-            timestamp = timestamp or datetime.utcnow()
-            cursor.execute(
-                'replace into c7n_cache (key, value, create_date) values (?, ?, ?)',
-                (sqlite3.Binary(encode(key)), sqlite3.Binary(encode(data)), timestamp))
+        timestamp = timestamp or datetime.utcnow()
+        try:
+            with self.conn as cursor:
+                cursor.execute(
+                    'replace into c7n_cache (key, value, create_date) values (?, ?, ?)',
+                    (sqlite3.Binary(encode(key)), sqlite3.Binary(encode(data)), timestamp))
+        except (OverflowError, sqlite3.Error) as e:
+            # A failed cache write should not fail the policy. Very large
+            # resource lists can exceed sqlite's maximum blob size.
+            log.warning("Failed to save resources to the cache: %s", e)
 
     def size(self):
         return os.path.exists(self.cache_path) and os.path.getsize(self.cache_path) or 0

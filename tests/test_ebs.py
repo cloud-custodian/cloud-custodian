@@ -177,16 +177,6 @@ class SnapshotErrorHandler(BaseTest):
         tagger.process_resource_set(client, snaps, [{'Key': 'bar', 'Value': 'foo'}])
         client.create_tags.assert_called_once()
 
-    def test_remove_snapshot(self):
-        snaps = [{'SnapshotId': 'a'}, {'SnapshotId': 'b'}, {'SnapshotId': 'c'}]
-
-        t1 = list(snaps)
-        ErrorHandler.remove_snapshot('c', t1)
-        self.assertEqual([t['SnapshotId'] for t in t1], ['a', 'b'])
-
-        ErrorHandler.remove_snapshot('d', snaps)
-        self.assertEqual(len(snaps), 3)
-
     def test_get_bad_snapshot_malformed(self):
         operation_name = "DescribeSnapshots"
         error_response = {
@@ -234,16 +224,6 @@ class SnapshotErrorHandler(BaseTest):
         e = ClientError(error_response, operation_name)
         vol = ErrorHandler.extract_bad_volume(e)
         self.assertEqual(vol, "vol-notfound")
-
-    def test_remove_volume(self):
-        vols = [{'VolumeId': 'a'}, {'VolumeId': 'b'}, {'VolumeId': 'c'}]
-
-        t1 = list(vols)
-        ErrorHandler.remove_volume('c', t1)
-        self.assertEqual([t['VolumeId'] for t in t1], ['a', 'b'])
-
-        ErrorHandler.remove_volume('d', vols)
-        self.assertEqual(len(vols), 3)
 
     def test_volume_tag_error(self):
         vols = [{'VolumeId': 'vol-aa'}]
@@ -737,6 +717,32 @@ class ResizeTest(BaseTest):
              "('vol-mutation', 1), ('vol-type', 1)]")
         )
 
+    def test_resize_filter_attachment_without_instance_id(self):
+        # volumes attached to something other than an ec2 instance (ie. ecs
+        # managed volumes) have no InstanceId in their attachment.
+        p = self.load_policy(
+            {"name": "resizable", "resource": "ebs", "filters": ["modifyable"]},
+        )
+        volumes = [
+            {
+                "VolumeId": "vol-0123456789abcdef0",
+                "VolumeType": "gp3",
+                "Attachments": [
+                    {
+                        "AttachTime": parser.parse("2025-01-01T00:00:00+00:00"),
+                        "VolumeId": "vol-0123456789abcdef0",
+                        "State": "attached",
+                    }
+                ],
+            }
+        ]
+        client = mock.MagicMock()
+        client.describe_volumes_modifications.return_value = {}
+        with mock.patch("c7n.resources.ebs.local_session") as local_session:
+            local_session.return_value.client.return_value = client
+            resources = p.resource_manager.filters[0].process(volumes)
+        self.assertEqual([r["VolumeId"] for r in resources], ["vol-0123456789abcdef0"])
+
 
 class CopyInstanceTagsTest(BaseTest):
 
@@ -774,6 +780,25 @@ class CopyInstanceTagsTest(BaseTest):
 
         tags = {t["Key"]: t["Value"] for t in results}
         self.assertEqual(tags["Name"], "CompileLambda")
+
+    def test_copy_instance_tags_unattached(self):
+        factory = self.replay_flight_data("test_ebs_copy_instance_tags")
+        policy = self.load_policy(
+            {
+                "name": "test-copy-instance-tags-unattached",
+                "resource": "ebs",
+                "actions": [{"type": "copy-instance-tags"}],
+            },
+            config={"region": "us-west-2"},
+            session_factory=factory,
+        )
+        action = policy.resource_manager.actions[0]
+        try:
+            action.initialize([{'VolumeId': 'vol-unattached', 'Attachments': [{}]}])
+            action.initialize([{'VolumeId': 'vol-unattached-2'}])
+            action.initialize([{'VolumeId': 'vol-unattached-3', 'Attachments': []}])
+        except (KeyError, IndexError) as e:
+            self.fail("initialize raised exception unexpectedly on unattached volume: {}".format(e))
 
 
 class VolumePostFindingTest(BaseTest):
@@ -989,6 +1014,25 @@ class EncryptExtantVolumesTest(BaseTest):
                 if (v["Attachments"][0]["InstanceId"] == r["Attachments"][0]["InstanceId"]):
                     self.assertEqual(v["Tags"], r["Tags"])
 
+    def test_encrypt_volumes_skips_unattached(self):
+        policy = self.load_policy(
+            {
+                "name": "ebs-encrypt-unattached",
+                "resource": "ebs",
+                "actions": [
+                    {"type": "encrypt-instance-volumes", "key": "alias/encryptebs"}
+                ],
+            }
+        )
+        action = policy.resource_manager.actions[0]
+        # an unattached volume, plus an encrypted one that is also unattached
+        with self.assertLogs("custodian.ebs", level="WARNING") as logs:
+            self.assertIsNone(action.process([
+                {"VolumeId": "vol-1", "Encrypted": False, "Attachments": []},
+                {"VolumeId": "vol-2", "Encrypted": True, "Attachments": []},
+            ]))
+        self.assertIn("skipping 2 unattached", logs.output[0])
+
 
 class TestKmsAlias(BaseTest):
 
@@ -1115,6 +1159,29 @@ class PiopsMetricsFilterTest(BaseTest):
         )
         resources = policy.run()
         self.assertEqual(len(resources), 0)
+
+    def test_ebs_metrics_percent_filter_extended_stats(self):
+        session = self.replay_flight_data("test_ebs_metrics_percent_filter_extended_stats")
+        policy = self.load_policy(
+            {
+                "name": "ebs-unused-piops-p99",
+                "resource": "ebs",
+                "filters": [
+                    {
+                        "type": "metrics",
+                        "name": "VolumeConsumedReadWriteOps",
+                        "op": "lt",
+                        "value": 50,
+                        "statistics": "p99",
+                        "days": 1,
+                        "percent-attr": "Iops",
+                    }
+                ],
+            },
+            session_factory=session,
+        )
+        resources = policy.run()
+        self.assertEqual(len(resources), 1)
 
 
 class VolumeQueryFilterTest(BaseTest):

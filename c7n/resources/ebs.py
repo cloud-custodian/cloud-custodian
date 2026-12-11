@@ -22,7 +22,7 @@ from c7n.manager import resources
 from c7n.resources.kms import ResourceKmsKeyAlias
 from c7n.resources.securityhub import PostFinding
 from c7n.query import QueryResourceManager, TypeInfo
-from c7n.tags import Tag, coalesce_copy_user_tags
+from c7n.tags import coalesce_copy_user_tags
 from c7n.utils import (
     camelResource,
     chunks,
@@ -95,16 +95,6 @@ class Snapshot(QueryResourceManager):
 class ErrorHandler:
 
     @staticmethod
-    def remove_snapshot(rid, resource_set):
-        found = None
-        for r in resource_set:
-            if r['SnapshotId'] == rid:
-                found = r
-                break
-        if found:
-            resource_set.remove(found)
-
-    @staticmethod
     def extract_bad_snapshot(e):
         """Handle various client side errors when describing snapshots"""
         msg = e.response['Error']['Message']
@@ -131,16 +121,6 @@ class ErrorHandler:
             e_vol_id = msg[msg.find('"') + 1:msg.rfind('"')]
             log.warning("Volume id malformed %s" % e_vol_id)
         return e_vol_id
-
-    @staticmethod
-    def remove_volume(rid, resource_set):
-        found = None
-        for r in resource_set:
-            if r['VolumeId'] == rid:
-                found = r
-                break
-        if found:
-            resource_set.remove(found)
 
 
 class SnapshotQueryParser(QueryParser):
@@ -198,24 +178,6 @@ class VolumeQueryParser(QueryParser):
     single_value_fields = ('MaxResults',)
 
     type_name = 'EBS Volume'
-
-
-@Snapshot.action_registry.register('tag')
-class SnapshotTag(Tag):
-
-    permissions = ('ec2:CreateTags',)
-
-    def process_resource_set(self, client, resource_set, tags):
-        while resource_set:
-            try:
-                return super(SnapshotTag, self).process_resource_set(
-                    client, resource_set, tags)
-            except ClientError as e:
-                bad_snap = ErrorHandler.extract_bad_snapshot(e)
-                if bad_snap:
-                    ErrorHandler.remove_snapshot(bad_snap, resource_set)
-                    continue
-                raise
 
 
 @Snapshot.filter_registry.register('age')
@@ -739,24 +701,6 @@ class EBS(QueryResourceManager):
         return []
 
 
-@EBS.action_registry.register('tag')
-class VolumeTag(Tag):
-
-    permissions = ('ec2:CreateTags',)
-
-    def process_resource_set(self, client, resource_set, tags):
-        while resource_set:
-            try:
-                return super(VolumeTag, self).process_resource_set(
-                    client, resource_set, tags)
-            except ClientError as e:
-                bad_vol = ErrorHandler.extract_bad_volume(e)
-                if bad_vol:
-                    ErrorHandler.remove_volume(bad_vol, resource_set)
-                    continue
-                raise
-
-
 @EBS.filter_registry.register('snapshots')
 class EBSSnapshotsFilter(ListItemFilter):
     """
@@ -1094,8 +1038,9 @@ class CopyInstanceTags(BaseAction):
     def initialize(self, volumes):
         instance_vol_map = {}
         for v in volumes:
-            instance_vol_map.setdefault(
-                v['Attachments'][0]['InstanceId'], []).append(v)
+            if v.get('Attachments') and 'InstanceId' in v['Attachments'][0]:
+                instance_vol_map.setdefault(
+                    v['Attachments'][0]['InstanceId'], []).append(v)
         instance_map = {
             i['InstanceId']: i for i in
             self.manager.get_resource_manager('ec2').get_resources(
@@ -1234,12 +1179,19 @@ class EncryptInstanceVolumes(BaseAction):
 
     def process(self, volumes):
         original_count = len(volumes)
+        unattached = [v for v in volumes if not v['Attachments']]
+        if unattached:
+            log.warning(
+                "EncryptVolumes skipping %d unattached volumes, "
+                "only attached volumes are supported", len(unattached))
         volumes = [v for v in volumes
-                   if not v['Encrypted'] or not v['Attachments']]
+                   if not v['Encrypted'] and v['Attachments']]
         log.debug(
             "EncryptVolumes filtered from %d to %d "
             " unencrypted attached volumes" % (
                 original_count, len(volumes)))
+        if not volumes:
+            return
 
         # Group volumes by instance id
         instance_vol_map = {}
@@ -1647,10 +1599,15 @@ class ModifyableVolume(Filter):
         ec2 = self.manager.get_resource_manager('ec2')
         instance_map = {}
         for v in attached:
-            instance_map.setdefault(
-                v['Attachments'][0]['InstanceId'], []).append(v)
+            instance_id = v['Attachments'][0].get('InstanceId')
+            if instance_id is None:
+                # Volumes not attached to an ec2 instance (ie. managed by ecs)
+                # have no instance type to check.
+                results.append(v)
+                continue
+            instance_map.setdefault(instance_id, []).append(v)
 
-        instances = ec2.get_resources(list(instance_map.keys()))
+        instances = ec2.get_resources(list(instance_map.keys())) if instance_map else []
         for i in instances:
             if i['InstanceType'] in self.older_generation:
                 stats['instance-type'] += len(instance_map[i['InstanceId']])

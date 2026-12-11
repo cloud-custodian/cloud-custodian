@@ -6,9 +6,10 @@ from .common import BaseTest, event_data
 from c7n.exceptions import PolicyValidationError
 from c7n.executor import MainThreadExecutor
 from c7n.resources.appelb import (
-    AppELB, AppELBTargetGroup, AppELBDeleteListenerAction, serialize_attribute_value,
+    AppELB, AppELBTargetGroup, AppELBDeleteListenerAction, DescribeAppElb,
+    parse_attribute_value, serialize_attribute_value,
 )
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import logging
 
 
@@ -17,6 +18,34 @@ def test_serialize():
     assert serialize_attribute_value(False) == 'false'
     assert serialize_attribute_value(60) == '60'
     assert serialize_attribute_value('abc') == 'abc'
+
+
+def test_parse_attribute_value():
+    assert parse_attribute_value('60') == 60
+    assert parse_attribute_value('true') is True
+    assert parse_attribute_value('false') is False
+    assert parse_attribute_value('abc') == 'abc'
+
+
+def test_describe_get_resources_in_batches_of_20():
+    # DescribeLoadBalancers rejects more than 20 arns or names per call.
+    source = DescribeAppElb.__new__(DescribeAppElb)
+    source.manager = None
+    source.query = MagicMock()
+    source.query.filter.side_effect = lambda manager, **params: [
+        {'LoadBalancerArn': i} for i in next(iter(params.values()))]
+
+    arns = ['arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/lb%d/x' % i
+            for i in range(45)]
+    resources = source.get_resources(arns)
+
+    assert [r['LoadBalancerArn'] for r in resources] == arns
+    calls = source.query.filter.call_args_list
+    assert [len(call.kwargs['LoadBalancerArns']) for call in calls] == [20, 20, 5]
+
+    source.query.filter.reset_mock()
+    source.get_resources(['lb-a', 'lb-b'])
+    assert source.query.filter.call_args_list[0].kwargs == {'Names': ['lb-a', 'lb-b']}
 
 
 class AppELBTest(BaseTest):
@@ -1588,3 +1617,70 @@ class TestTargetGroupAttributesFilter(BaseTest):
             self.assertGreater(len(resources), 0)
             for alb in resources:
                 self.assertEqual(len(alb.get('c7n:ListenerRules', [])), 0)
+
+
+class TestAppElbConnectionLogging(BaseTest):
+    """Tests for connection logging functionality"""
+
+    def test_appelb_enable_connection_logging(self):
+        session_factory = self.replay_flight_data("test_appelb_enable_connection_logging")
+        policy = self.load_policy(
+            {
+                "name": "test-enable-connection-logging",
+                "resource": "app-elb",
+                "filters": [{"LoadBalancerName": "alb-testing-1"}],
+                "actions": [
+                    {
+                        "type": "set-s3-logging",
+                        "log-type": "connection",
+                        "state": "enabled",
+                        "bucket": "hello567-elb-accesslogs-us-east-1",
+                        "prefix": "elbv2",
+                    }
+                ],
+            },
+            session_factory=session_factory,
+        )
+        resources = policy.run()
+        self.assertEqual(len(resources), 1)
+
+        client = session_factory().client("elbv2")
+        attrs = {
+            t["Key"]: t["Value"]
+            for t in client.describe_load_balancer_attributes(
+                LoadBalancerArn=resources[0]["LoadBalancerArn"]
+            ).get("Attributes")
+        }
+        self.assertEqual(attrs["connection_logs.s3.enabled"], "true")
+        self.assertEqual(attrs["connection_logs.s3.bucket"], "hello567-elb-accesslogs-us-east-1")
+        self.assertIn("elbv2", attrs["connection_logs.s3.prefix"])
+
+    def test_appelb_disable_connection_logging(self):
+        session_factory = self.replay_flight_data("test_appelb_disable_connection_logging")
+        policy = self.load_policy(
+            {
+                "name": "test-disable-connection-logging",
+                "resource": "app-elb",
+                "filters": [{"LoadBalancerName": "alb-testing-1"}],
+                "actions": [
+                    {
+                        "type": "set-s3-logging",
+                        "log-type": "connection",
+                        "state": "disabled",
+                    }
+                ],
+            },
+            session_factory=session_factory,
+        )
+
+        resources = policy.run()
+        self.assertEqual(len(resources), 1)
+
+        client = session_factory().client("elbv2")
+        attrs = {
+            t["Key"]: t["Value"]
+            for t in client.describe_load_balancer_attributes(
+                LoadBalancerArn=resources[0]["LoadBalancerArn"]
+            ).get("Attributes")
+        }
+        self.assertEqual(attrs["connection_logs.s3.enabled"], "false")
