@@ -497,6 +497,7 @@ def test_spanner_backup_schedule_query(test, spanner_backup_schedule):
             'name': 'spanner-backup-schedule-query',
             'resource': 'gcp.spanner-database-instance',
             'filters': [
+                {'type': 'value', 'key': 'name', 'op': 'glob', 'value': '*/databases/sbsd'},
                 {'type': 'backup-schedule'}
             ],
         },
@@ -528,6 +529,7 @@ def test_spanner_backup_schedule_filter_retention_exceeds_limit(test, spanner_ba
             'name': 'gcp-spanner-backup-schedule-retention-exceeds-limit',
             'resource': 'gcp.spanner-database-instance',
             'filters': [
+                {'type': 'value', 'key': 'name', 'op': 'glob', 'value': '*/databases/sbsd'},
                 {
                     'type': 'backup-schedule',
                     'attrs': [

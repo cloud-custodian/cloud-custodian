@@ -10,6 +10,13 @@ class TestGcpUtils(BaseTest):
     def test_parse_protobuf_duration_to_seconds_valid(self):
         self.assertEqual(parse_protobuf_duration_to_seconds("2592000s"), 2592000)
 
+    def test_parse_protobuf_duration_to_seconds_fractional(self):
+        self.assertEqual(parse_protobuf_duration_to_seconds("3600.5s"), 3600.5)
+
+    def test_parse_protobuf_duration_to_seconds_non_finite(self):
+        with self.assertRaisesRegex(ValueError, "Expected format <seconds>s"):
+            parse_protobuf_duration_to_seconds("infs")
+
     def test_parse_protobuf_duration_to_seconds_trims_whitespace(self):
         self.assertEqual(parse_protobuf_duration_to_seconds("  3600s  "), 3600)
 
