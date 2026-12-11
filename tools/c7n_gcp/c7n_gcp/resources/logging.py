@@ -110,7 +110,7 @@ class LogBucket(QueryResourceManager):
         enum_spec = ('list', 'buckets[]', None)
         scope_key = 'parent'
         scope_template = 'projects/{}/locations/-'
-        name = id = 'resourceName'
+        name = id = 'name'
         default_report_fields = [
             "name", "description", "retentionDays", "createTime", "locked"]
         asset_type = "logging.googleapis.com/LogBucket"
