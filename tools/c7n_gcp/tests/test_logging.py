@@ -8,7 +8,6 @@ from googleapiclient.errors import HttpError
 from pytest_terraform import terraform
 
 from gcp_common import BaseTest, event_data
-from pytest_terraform import terraform
 
 
 @terraform('log_bucket_get')
