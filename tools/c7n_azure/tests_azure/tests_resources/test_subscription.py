@@ -326,27 +326,49 @@ class SubscriptionUpdateDiagnosticSettingsTest(SubscriptionDiagnosticSettingsLiv
         setting = {'name': 'groups', 'properties': {
             'workspaceId': _workspace_id(),
             'logs': [{'category': None, 'categoryGroup': 'allLogs', 'enabled': True},
-                     _raw_log('Security', True)],
+                     {'category': None, 'categoryGroup': 'audit', 'enabled': False}],
         }}
 
         put = self._run([setting], logs=[{'categoryGroup': 'AllLogs', 'enabled': False},
-                                         {'category': 'Security', 'enabled': True}])
+                                         {'categoryGroup': 'audit', 'enabled': True}])
 
         assert put.call_args.kwargs['parameters'].properties['logs'] == [
             {'categoryGroup': 'allLogs', 'enabled': False},
-            {'category': 'Security', 'enabled': True},
+            {'categoryGroup': 'audit', 'enabled': True},
         ]
 
-    def test_writes_all_logs_setting_when_disabling_a_category(self):
-        setting = {'name': 'all-logs', 'properties': {
-            'workspaceId': _workspace_id(),
-            'logs': [{'category': None, 'categoryGroup': 'allLogs', 'enabled': True}],
-        }}
+    def test_skips_setting_the_merge_would_mix(self):
+        """Verifies a setting is not written when the merge would mix categories and groups.
 
-        put = self._run([setting], logs=[{'category': 'Security', 'enabled': False}])
+        Azure rejects such a setting, even when the mixed entries are disabled.
+        """
+        cases = {
+            'all-logs-off': ([{'categoryGroup': 'allLogs', 'enabled': False}],
+                             _logs(CIS_CATEGORIES)),
+            'audit-on': ([{'categoryGroup': 'audit', 'enabled': True}],
+                         _logs(CIS_CATEGORIES)),
+            'all-logs-on': ([{'categoryGroup': 'allLogs', 'enabled': True}],
+                            _logs(CIS_CATEGORIES)),
+            'disable-beside-all-logs': ([{'categoryGroup': 'allLogs', 'enabled': True}],
+                                        _logs(['Security'], False)),
+            'group-into-categories': ([_raw_log('Administrative', True)],
+                                      [{'categoryGroup': 'audit', 'enabled': True}]),
+        }
+        for name, (existing, logs) in cases.items():
+            setting = {'name': name, 'properties': {
+                'workspaceId': _workspace_id(),
+                'logs': [{'category': None, **entry} if 'categoryGroup' in entry else entry
+                         for entry in existing],
+            }}
+            with self.subTest(name), \
+                    self.assertLogs('custodian.actions', 'WARNING') as warnings:
+                put = self._run([setting], logs=logs)
 
-        assert [c.kwargs['resource_id'] for c in put.call_args_list] == [
-            _setting_id('all-logs')]
+            assert put.call_count == 0
+            assert [r.getMessage() for r in warnings.records] == [
+                f"Not updating diagnostic setting '{name}' on subscription "
+                f"{SUBSCRIPTION['subscriptionId']}: Azure rejects a setting that "
+                "mixes categories with category groups"]
 
     def test_no_settings_writes_nothing(self):
         put = self._run([])

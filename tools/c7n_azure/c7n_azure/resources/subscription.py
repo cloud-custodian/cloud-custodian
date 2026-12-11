@@ -276,10 +276,11 @@ class SubscriptionUpdateDiagnosticSettings(BaseAction):
     match is added. A setting that already has every entry as requested is not
     written.
 
-    A setting with the ``allLogs`` category group enabled already sends every
-    category, so when the policy only turns categories on, that setting is not
-    written either. Azure doesn't let a setting mix category groups with
-    individual categories, so adding them beside ``allLogs`` would be rejected.
+    Azure doesn't let a setting mix category groups with individual
+    categories, even disabled ones. A setting the merge would leave holding
+    both is not written, and the action logs a warning naming it. So a policy
+    that names categories leaves a setting that uses category groups alone,
+    such as one with ``allLogs`` or ``audit``, and the other way round.
 
     This action doesn't create a setting, so a subscription with none is left
     alone. Use ``set-diagnostic-settings`` for that.
@@ -349,18 +350,6 @@ class SubscriptionUpdateDiagnosticSettings(BaseAction):
             return ('category', entry['category'].lower())
         return ('categoryGroup', (entry.get('categoryGroup') or '').lower())
 
-    def _covered_by_all_logs(self, logs):
-        """Whether an enabled ``allLogs`` group already sends every entry the policy asks for.
-
-        Only when the policy turns categories on: disabling a category, or any
-        group entry, still needs the setting written.
-        """
-        all_logs = any(entry.get('enabled')
-                       and (entry.get('categoryGroup') or '').lower() == 'alllogs'
-                       for entry in logs)
-        return all_logs and all('category' in wanted and wanted['enabled']
-                                for wanted in self.data['logs'])
-
     def merge_properties(self, properties):
         """Return ``properties`` with the policy's logs merged in, or None when
         the setting already has every entry as requested.
@@ -370,8 +359,6 @@ class SubscriptionUpdateDiagnosticSettings(BaseAction):
         merged = {k: v for k, v in properties.items() if v is not None}
         logs = [{k: v for k, v in entry.items() if v is not None}
                 for entry in merged.get('logs') or []]
-        if self._covered_by_all_logs(logs):
-            return None
         changed = False
         for wanted in self.data['logs']:
             key = self._entry_key(wanted)
@@ -400,6 +387,14 @@ class SubscriptionUpdateDiagnosticSettings(BaseAction):
             for setting in settings:
                 properties = self.merge_properties(setting.get('properties') or {})
                 if properties is None:
+                    continue
+                logs = properties['logs']
+                if (any(e.get('categoryGroup') for e in logs)
+                        and any(e.get('category') for e in logs)):
+                    self.log.warning(
+                        "Not updating diagnostic setting '%s' on subscription %s: Azure "
+                        "rejects a setting that mixes categories with category groups",
+                        setting['name'], subscription['subscriptionId'])
                     continue
                 try:
                     # PUT replaces the setting, so the body carries everything it had
