@@ -99,6 +99,9 @@ class SetDiagnosticSettingsAction(AzureBaseAction):
     )
     schema_alias = True
 
+    # Subclasses override this where their provider serves a different api-version.
+    api_version = DiagnosticSettingsFilter.api_version
+
     # Policy fields that are sent to Azure unchanged as the setting's properties
     PROPERTIES = ('workspaceId', 'storageAccountId', 'eventHubAuthorizationRuleId',
                   'eventHubName', 'logAnalyticsDestinationType', 'logs', 'metrics')
@@ -150,18 +153,20 @@ class SetDiagnosticSettingsAction(AzureBaseAction):
     def _prepare_processing(self):
         self.client = self.manager.get_client('azure.mgmt.resource.ResourceManagementClient')
 
-    def _process_resource(self, resource):
-        setting_id = '{}/providers/Microsoft.Insights/diagnosticSettings/{}'.format(
+    def _setting_id(self, resource):
+        return '{}/providers/Microsoft.Insights/diagnosticSettings/{}'.format(
             resource['id'], self.data['name'])
+
+    def _process_resource(self, resource):
         body = {k: self.data[k] for k in self.PROPERTIES if k in self.data}
 
         # Not the monitor SDK: 7.0 has no diagnostic settings, and older releases can't
-        # send categoryGroup. Write the setting as a generic resource at the filter's
+        # send categoryGroup. Write the setting as a generic resource at the action's
         # api-version. Arguments are named because azure-mgmt-resource 26 reorders them
         # and makes api_version keyword-only.
         self.client.resources.begin_create_or_update_by_id(
-            resource_id=setting_id,
-            api_version=DiagnosticSettingsFilter.api_version,
+            resource_id=self._setting_id(resource),
+            api_version=self.api_version,
             parameters=GenericResource(properties=body),
         ).result()
 

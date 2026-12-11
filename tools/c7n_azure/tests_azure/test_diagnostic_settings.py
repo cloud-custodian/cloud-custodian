@@ -1,12 +1,17 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+from time import sleep
 from unittest.mock import ANY, Mock, call, patch
 
-from azure.core.exceptions import HttpResponseError
+import pytest
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 
 from .azure_common import BaseTest, arm_template, strict_cassette
 from c7n.exceptions import PolicyValidationError
+from c7n.resources import load_resources
+from c7n_azure.provider import resources as azure_resources
 from c7n_azure.actions.diagnostic_settings import SetDiagnosticSettingsAction
+from c7n_azure.resources.entraid_organization import EntraIDSetDiagnosticSettingsAction
 from c7n_azure.filters import DiagnosticSettingsFilter
 
 RESOURCE_GROUP_ID = ('/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47'
@@ -502,3 +507,196 @@ class EntraIDDiagnosticSettingsFilterTest(BaseTest):
                 ]
             }, validate=False)
             self.assertTrue(p)
+
+
+class EntraIDSetDiagnosticSettingsActionTest(BaseTest):
+    """The tenant-level variant of set-diagnostic-settings, on microsoft.aadiam."""
+
+    ENTRA_SETTING_ID = '/providers/microsoft.aadiam/diagnosticSettings/c7n-entraid-logs'
+
+    def setUp(self):
+        # Registered before the cassette's own cleanup, so it runs after the cassette
+        # closes and its polling never reaches the recording.
+        self._entraid_setting_to_confirm = None
+        self._recorded_live = False
+        self.addCleanup(self._confirm_entraid_setting_deleted)
+        super().setUp()
+        # Closing the cassette writes the file is_playback() looks for, so by the time
+        # that cleanup runs it answers True whichever way this run went. Capture the
+        # mode here, while it still says which one it was.
+        self._recorded_live = not self.is_playback()
+
+    def entra_policy(self, **overrides):
+        action = {
+            'type': 'set-diagnostic-settings',
+            'name': 'c7n-entraid-logs',
+            'workspaceId': WORKSPACE_ID,
+            'logs': [{'category': 'AuditLogs', 'enabled': True}],
+        }
+        action.update(overrides)
+        return {
+            'name': 'test-entraid-set-diagnostic-settings',
+            'resource': 'azure.entraid-organization',
+            'actions': [action],
+        }
+
+    def test_entraid_set_diagnostic_settings_schema_validate(self):
+        with self.sign_out_patch():
+            p = self.load_policy(self.entra_policy(), validate=True)
+        assert isinstance(p.resource_manager.actions[0], EntraIDSetDiagnosticSettingsAction)
+
+    def test_entraid_set_diagnostic_settings_rejects_category_group(self):
+        with self.sign_out_patch():
+            with pytest.raises(PolicyValidationError, match='no categoryGroup'):
+                self.load_policy(
+                    self.entra_policy(logs=[{'categoryGroup': 'allLogs', 'enabled': True}]),
+                    validate=True)
+
+    def test_entraid_set_diagnostic_settings_rejects_metrics(self):
+        # aadiam answers a metrics payload with "Metric export is not enabled", so catch
+        # it at policy load rather than part way through a run
+        for logs in ([], [{'category': 'AuditLogs', 'enabled': True}]):
+            policy = self.entra_policy(metrics=[{'category': 'AllMetrics', 'enabled': True}])
+            policy['actions'][0]['logs'] = logs
+            if not logs:
+                del policy['actions'][0]['logs']
+            with self.subTest(logs=logs), self.sign_out_patch():
+                with pytest.raises(PolicyValidationError, match='rejects metrics'):
+                    self.load_policy(policy, validate=True)
+
+    def test_entraid_set_diagnostic_settings_request(self):
+        """Cassettes ignore api-version and request bodies, so assert them directly."""
+        with self.sign_out_patch():
+            p = self.load_policy(self.entra_policy(), validate=True)
+        action = p.resource_manager.actions[0]
+        organization = {'id': 'ab1c2d34-5678-90ef-1234-567890abcdef',
+                        'displayName': 'cctestorg'}
+
+        with patch.object(p.resource_manager, 'get_session') as get_session:
+            client = get_session.return_value.client
+            put = client.return_value.resources.begin_create_or_update_by_id
+            action.process([organization])
+
+        client.assert_called_with('azure.mgmt.resource.ResourceManagementClient')
+        assert put.call_args_list == [
+            call(resource_id=self.ENTRA_SETTING_ID,
+                 api_version='2017-04-01-preview',
+                 parameters=ANY)
+        ]
+        assert put.call_args.kwargs['parameters'].properties == {
+            'workspaceId': WORKSPACE_ID,
+            'logs': [{'category': 'AuditLogs', 'enabled': True}],
+        }
+
+    def test_entraid_set_diagnostic_settings_is_idempotent(self):
+        """A second run writes the same setting id rather than making another."""
+        with self.sign_out_patch():
+            p = self.load_policy(self.entra_policy(), validate=True)
+        action = p.resource_manager.actions[0]
+        organization = {'id': 'ab1c2d34-5678-90ef-1234-567890abcdef',
+                        'displayName': 'cctestorg'}
+
+        with patch.object(p.resource_manager, 'get_session') as get_session:
+            put = get_session.return_value.client.return_value \
+                .resources.begin_create_or_update_by_id
+            action.process([organization])
+            action.process([organization])
+
+        assert len(put.call_args_list) == 2
+        assert put.call_args_list[0] == put.call_args_list[1]
+        assert {c.kwargs['resource_id'] for c in put.call_args_list} == {
+            self.ENTRA_SETTING_ID}
+
+    def _delete_entraid_setting(self, setting_id):
+        """Delete the tenant's setting. Recorded, so playback replays it."""
+        self._entraid_setting_to_confirm = setting_id
+        self.session.client('azure.mgmt.resource.ResourceManagementClient') \
+            .resources.begin_delete_by_id(
+                resource_id=setting_id, api_version='2017-04-01-preview').result()
+
+    def _confirm_entraid_setting_deleted(self):
+        """Confirm a recorded delete really landed, once the cassette has closed.
+
+        aadiam serves stale reads in both directions for a couple of minutes, and a
+        200 from the delete does not mean it landed, so one check would leave the
+        tenant dirty for the next recording. Running here keeps the polling out of
+        the cassette, where it would be recorded once and then never replay.
+        """
+        setting_id = self._entraid_setting_to_confirm
+        if setting_id is None or not self._recorded_live:
+            return
+
+        client = self.session.client('azure.mgmt.resource.ResourceManagementClient')
+        consecutive_gone = 0
+        for attempt in range(40):
+            sleep(5)
+            try:
+                client.resources.get_by_id(
+                    resource_id=setting_id, api_version='2017-04-01-preview')
+            except ResourceNotFoundError:
+                consecutive_gone += 1
+                if consecutive_gone >= 10:
+                    return
+            else:
+                consecutive_gone = 0
+                if attempt and not attempt % 10:
+                    client.resources.begin_delete_by_id(
+                        resource_id=setting_id,
+                        api_version='2017-04-01-preview').result()
+
+        raise AssertionError(
+            f"{setting_id} was still readable after cleanup. Delete it before "
+            "recording again, or the next run records a compliant tenant.")
+
+    @arm_template('entraid-diagnostic-settings.json')
+    @strict_cassette('entraid-set-diagnostic-settings')
+    def test_entraid_set_diagnostic_settings_live(self):
+        """Write the tenant's diagnostic setting and read it back.
+
+        The setting is tenant-level, so the template supplies only the destination
+        workspace and the test removes the setting it created.
+        """
+        workspace_id = (
+            '/subscriptions/{}/resourceGroups/test_entraid-diagnostic-settings/providers'
+            '/Microsoft.OperationalInsights/workspaces/cctest-entraid-workspace'
+        ).format(self.session.get_subscription_id())
+        setting_id = '/providers/microsoft.aadiam/diagnosticSettings/cctest-entraid-logs'
+        self.addCleanup(self._delete_entraid_setting, setting_id)
+
+        p = self.load_policy({
+            'name': 'test-entraid-set-diagnostic-settings-live',
+            'resource': 'azure.entraid-organization',
+            'filters': [{'not': [{
+                'type': 'diagnostic-settings',
+                'key': "properties.logs[?category == 'AuditLogs' && enabled]",
+                'value': 'not-null'}]}],
+            'actions': [{
+                'type': 'set-diagnostic-settings',
+                'name': 'cctest-entraid-logs',
+                'workspaceId': workspace_id,
+                'logs': [{'category': 'AuditLogs', 'enabled': True}]}]
+        }, validate=True)
+
+        resources = p.run()
+        assert len(resources) == 1
+
+        # aadiam reads lag the write by up to a minute, and flap while they catch up
+        self.sleep_in_live_mode(45)
+
+        client = self.session.client('azure.mgmt.resource.ResourceManagementClient')
+        setting = client.resources.get_by_id(
+            resource_id=setting_id, api_version='2017-04-01-preview').properties
+        assert setting['workspaceId'].lower() == workspace_id.lower()
+        assert [log['category'] for log in setting['logs'] if log['enabled']] == ['AuditLogs']
+
+    def test_entraid_set_diagnostic_settings_registered_on_the_tenant_only(self):
+        """Registering through register_graph_specific would put the action on every
+        Graph resource, and the write is tenant-wide.
+        """
+        load_resources(['azure.*'])
+        entraid = {name for name in azure_resources.keys() if name.startswith('entraid-')}
+        assert len(entraid) > 1
+
+        for name in entraid:
+            registered = 'set-diagnostic-settings' in azure_resources.get(name).action_registry
+            assert registered == (name == 'entraid-organization'), name

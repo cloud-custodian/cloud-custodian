@@ -1,0 +1,527 @@
+{
+  "interactions": [
+    {
+      "request": {
+        "body": null,
+        "headers": {},
+        "method": "GET",
+        "uri": "https://graph.microsoft.com/v1.0/organization"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#organization",
+            "value": [
+              {
+                "assignedPlans": [],
+                "businessPhones": [],
+                "city": null,
+                "country": null,
+                "countryLetterCode": "US",
+                "createdDateTime": "2025-08-13T13:43:51Z",
+                "defaultUsageLocation": null,
+                "deletedDateTime": null,
+                "directorySizeQuota": {
+                  "total": 50000,
+                  "used": 608
+                },
+                "displayName": "cctest-entraid-org",
+                "id": "00000000-0000-0000-0000-000000000003",
+                "isMultipleDataLocationsForServicesEnabled": null,
+                "marketingNotificationEmails": [],
+                "onPremisesLastSyncDateTime": null,
+                "onPremisesSyncEnabled": null,
+                "onPremisesSyncStatus": [],
+                "partnerTenantType": null,
+                "postalCode": null,
+                "preferredLanguage": "en",
+                "privacyProfile": null,
+                "provisionedPlans": [],
+                "securityComplianceNotificationMails": [],
+                "securityComplianceNotificationPhones": [],
+                "state": null,
+                "street": null,
+                "technicalNotificationMails": [],
+                "tenantType": "AAD",
+                "verifiedDomains": [
+                  {
+                    "capabilities": "Email, OfficeCommunicationsOnline",
+                    "isDefault": true,
+                    "isInitial": true,
+                    "name": "cctestentraid.onmicrosoft.com",
+                    "type": "Managed"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "headers": {
+          "cache-control": [
+            "no-cache"
+          ],
+          "content-length": [
+            "1775"
+          ],
+          "content-type": [
+            "application/json;odata.metadata=minimal;odata.streaming=true;IEEE754Compatible=false;charset=utf-8"
+          ],
+          "date": [
+            "Thu, 10 Dec 2026 19:56:20 GMT"
+          ],
+          "odata-version": [
+            "4.0"
+          ],
+          "request-id": [
+            "64cab594-91f7-440d-9ebf-a2856356726f"
+          ],
+          "x-ms-ags-diagnostic": [
+            "{\"ServerInfo\":{\"DataCenter\":\"North Central US\",\"Slice\":\"E\",\"Ring\":\"4\",\"ScaleUnit\":\"001\",\"RoleInstance\":\"CH01EPF0000730F\"}}"
+          ],
+          "x-ms-resource-unit": [
+            "1"
+          ]
+        },
+        "status": {
+          "code": 200,
+          "message": "OK"
+        }
+      }
+    },
+    {
+      "request": {
+        "body": null,
+        "headers": {},
+        "method": "GET",
+        "uri": "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings?api-version=2017-04-01-preview"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "value": []
+          }
+        },
+        "headers": {
+          "cache-control": [
+            "no-cache"
+          ],
+          "content-length": [
+            "12"
+          ],
+          "content-type": [
+            "application/json; charset=utf-8"
+          ],
+          "date": [
+            "Thu, 10 Dec 2026 19:56:20 GMT"
+          ],
+          "x-cache": [
+            "CONFIG_NOCACHE"
+          ],
+          "x-msedge-ref": [
+            "Ref A: 48B4047E80B94DD09E2B842B88DBA6FB Ref B: CHI261140501023 Ref C: 2026-12-10T19:56:21Z"
+          ]
+        },
+        "status": {
+          "code": 200,
+          "message": "OK"
+        }
+      }
+    },
+    {
+      "request": {
+        "body": "mock_body",
+        "headers": {},
+        "method": "PUT",
+        "uri": "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/cctest-entraid-logs?api-version=2017-04-01-preview"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "id": "providers/microsoft.aadiam/diagnosticSettings/cctest-entraid-logs",
+            "identity": null,
+            "kind": null,
+            "location": null,
+            "name": "cctest-entraid-logs",
+            "properties": {
+              "eventHubAuthorizationRuleId": null,
+              "eventHubName": null,
+              "logAnalyticsDestinationType": null,
+              "logs": [
+                {
+                  "category": "AuditLogs",
+                  "categoryGroup": null,
+                  "enabled": true,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                }
+              ],
+              "metrics": [],
+              "serviceBusRuleId": null,
+              "storageAccountId": null,
+              "workspaceId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_entraid-diagnostic-settings/providers/Microsoft.OperationalInsights/workspaces/cctest-entraid-workspace"
+            },
+            "tags": null,
+            "type": "Microsoft.Insights/diagnosticSettings"
+          }
+        },
+        "headers": {
+          "cache-control": [
+            "no-cache"
+          ],
+          "content-length": [
+            "679"
+          ],
+          "content-type": [
+            "application/json; charset=utf-8"
+          ],
+          "date": [
+            "Thu, 10 Dec 2026 19:56:22 GMT"
+          ],
+          "x-cache": [
+            "CONFIG_NOCACHE"
+          ],
+          "x-ms-ratelimit-remaining-tenant-writes": [
+            "199"
+          ],
+          "x-msedge-ref": [
+            "Ref A: 4F4265370BCD47F78264086258B4563F Ref B: CHI261140511054 Ref C: 2026-12-10T19:56:21Z"
+          ]
+        },
+        "status": {
+          "code": 200,
+          "message": "OK"
+        }
+      }
+    },
+    {
+      "request": {
+        "body": null,
+        "headers": {},
+        "method": "GET",
+        "uri": "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/cctest-entraid-logs?api-version=2017-04-01-preview"
+      },
+      "response": {
+        "body": {
+          "data": {
+            "id": "providers/microsoft.aadiam/diagnosticSettings/cctest-entraid-logs",
+            "identity": null,
+            "kind": null,
+            "location": "global",
+            "name": "cctest-entraid-logs",
+            "properties": {
+              "eventHubAuthorizationRuleId": null,
+              "eventHubName": null,
+              "logAnalyticsDestinationType": null,
+              "logs": [
+                {
+                  "category": "AuditLogs",
+                  "categoryGroup": null,
+                  "enabled": true,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "SignInLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "NonInteractiveUserSignInLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "ServicePrincipalSignInLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "ManagedIdentitySignInLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "ProvisioningLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "ADFSSignInLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "RiskyUsers",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "UserRiskEvents",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "NetworkAccessTrafficLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "RiskyServicePrincipals",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "ServicePrincipalRiskEvents",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "B2CRequestLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "EnrichedOffice365AuditLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "MicrosoftGraphActivityLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "RemoteNetworkHealthLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "NetworkAccessAlerts",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "NetworkAccessConnectionEvents",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "MicrosoftServicePrincipalSignInLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "AzureADGraphActivityLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "NetworkAccessGenerativeAIInsights",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "GraphNotificationsActivityLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "RiskyAgents",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "AgentRiskEvents",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "MicrosoftGraphPolicyLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                },
+                {
+                  "category": "PreAuthenticationDiscoveryLogs",
+                  "categoryGroup": null,
+                  "enabled": false,
+                  "retentionPolicy": {
+                    "days": 0,
+                    "enabled": false
+                  }
+                }
+              ],
+              "metrics": [],
+              "serviceBusRuleId": null,
+              "storageAccountId": null,
+              "workspaceId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_entraid-diagnostic-settings/providers/Microsoft.OperationalInsights/workspaces/cctest-entraid-workspace"
+            },
+            "tags": null,
+            "type": "Microsoft.Insights/diagnosticSettings"
+          }
+        },
+        "headers": {
+          "cache-control": [
+            "no-cache"
+          ],
+          "content-length": [
+            "3687"
+          ],
+          "content-type": [
+            "application/json; charset=utf-8"
+          ],
+          "date": [
+            "Thu, 10 Dec 2026 19:57:07 GMT"
+          ],
+          "x-cache": [
+            "CONFIG_NOCACHE"
+          ],
+          "x-msedge-ref": [
+            "Ref A: 84E5C1495F7B44D9B96B2F5091E5B0DB Ref B: CH1AA2020620029 Ref C: 2026-12-10T19:57:08Z"
+          ]
+        },
+        "status": {
+          "code": 200,
+          "message": "OK"
+        }
+      }
+    },
+    {
+      "request": {
+        "body": null,
+        "headers": {},
+        "method": "DELETE",
+        "uri": "https://management.azure.com/providers/microsoft.aadiam/diagnosticSettings/cctest-entraid-logs?api-version=2017-04-01-preview"
+      },
+      "response": {
+        "body": {
+          "string": ""
+        },
+        "headers": {
+          "cache-control": [
+            "no-cache"
+          ],
+          "content-length": [
+            "0"
+          ],
+          "date": [
+            "Thu, 10 Dec 2026 19:57:08 GMT"
+          ],
+          "x-cache": [
+            "CONFIG_NOCACHE"
+          ],
+          "x-ms-ratelimit-remaining-tenant-deletes": [
+            "199"
+          ],
+          "x-msedge-ref": [
+            "Ref A: B710448BF7EE4BDDB280B8036267E8D3 Ref B: CHI261140502052 Ref C: 2026-12-10T19:57:08Z"
+          ]
+        },
+        "status": {
+          "code": 200,
+          "message": "OK"
+        }
+      }
+    }
+  ],
+  "version": 1
+}
