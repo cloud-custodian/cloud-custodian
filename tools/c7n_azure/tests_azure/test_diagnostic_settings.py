@@ -6,7 +6,7 @@ from unittest.mock import ANY, Mock, call, patch
 import pytest
 from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 
-from .azure_common import BaseTest, arm_template, cassette_name, strict_cassette
+from .azure_common import BaseTest, arm_template, strict_cassette
 from c7n.exceptions import PolicyValidationError
 from c7n.resources import load_resources
 from c7n_azure.provider import resources as azure_resources
@@ -514,6 +514,13 @@ class EntraIDSetDiagnosticSettingsActionTest(BaseTest):
 
     ENTRA_SETTING_ID = '/providers/microsoft.aadiam/diagnosticSettings/c7n-entraid-logs'
 
+    def setUp(self):
+        # Registered before the cassette's own cleanup, so it runs after the cassette
+        # closes and its polling never reaches the recording.
+        self._entraid_setting_to_confirm = None
+        self.addCleanup(self._confirm_entraid_setting_deleted)
+        super().setUp()
+
     def entra_policy(self, **overrides):
         action = {
             'type': 'set-diagnostic-settings',
@@ -596,22 +603,25 @@ class EntraIDSetDiagnosticSettingsActionTest(BaseTest):
             self.ENTRA_SETTING_ID}
 
     def _delete_entraid_setting(self, setting_id):
-        """Delete the tenant's setting, and when recording make sure it actually went.
-
-        aadiam serves stale reads in both directions for a couple of minutes, and a 200
-        from the delete does not mean it landed, so one check would leave the tenant
-        dirty for the next recording. Playback replays the delete and stops there.
-        """
-        client = self.session.client('azure.mgmt.resource.ResourceManagementClient')
-
-        def delete():
-            client.resources.begin_delete_by_id(
+        """Delete the tenant's setting. Recorded, so playback replays it."""
+        self._entraid_setting_to_confirm = setting_id
+        self.session.client('azure.mgmt.resource.ResourceManagementClient') \
+            .resources.begin_delete_by_id(
                 resource_id=setting_id, api_version='2017-04-01-preview').result()
 
-        delete()
-        if self.is_playback():
+    def _confirm_entraid_setting_deleted(self):
+        """Confirm a recorded delete really landed, once the cassette has closed.
+
+        aadiam serves stale reads in both directions for a couple of minutes, and a
+        200 from the delete does not mean it landed, so one check would leave the
+        tenant dirty for the next recording. Running here keeps the polling out of
+        the cassette, where it would be recorded once and then never replay.
+        """
+        setting_id = self._entraid_setting_to_confirm
+        if setting_id is None or self.is_playback():
             return
 
+        client = self.session.client('azure.mgmt.resource.ResourceManagementClient')
         consecutive_gone = 0
         for attempt in range(40):
             sleep(5)
@@ -625,14 +635,16 @@ class EntraIDSetDiagnosticSettingsActionTest(BaseTest):
             else:
                 consecutive_gone = 0
                 if attempt and not attempt % 10:
-                    delete()
+                    client.resources.begin_delete_by_id(
+                        resource_id=setting_id,
+                        api_version='2017-04-01-preview').result()
 
         raise AssertionError(
             f"{setting_id} was still readable after cleanup. Delete it before "
             "recording again, or the next run records a compliant tenant.")
 
     @arm_template('entraid-diagnostic-settings.json')
-    @cassette_name('entraid-set-diagnostic-settings')
+    @strict_cassette('entraid-set-diagnostic-settings')
     def test_entraid_set_diagnostic_settings_live(self):
         """Write the tenant's diagnostic setting and read it back.
 
