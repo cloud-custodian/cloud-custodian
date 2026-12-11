@@ -14,7 +14,7 @@
                 "location": "us-central1",
                 "locked": false,
                 "name": "projects/cloud-custodian/locations/us-central1/buckets/c7n-log-bucket-set-retention",
-                "project": "stacklet-personal-2",
+                "project": "cloud-custodian",
                 "retention_days": 30
             }
         }
