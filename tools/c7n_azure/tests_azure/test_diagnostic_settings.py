@@ -10,8 +10,8 @@ from .azure_common import BaseTest, arm_template, strict_cassette
 from c7n.exceptions import PolicyValidationError
 from c7n.resources import load_resources
 from c7n_azure.provider import resources as azure_resources
-from c7n_azure.actions.diagnostic_settings import (
-    EntraIDSetDiagnosticSettingsAction, SetDiagnosticSettingsAction)
+from c7n_azure.actions.diagnostic_settings import SetDiagnosticSettingsAction
+from c7n_azure.resources.entraid_organization import EntraIDSetDiagnosticSettingsAction
 from c7n_azure.filters import DiagnosticSettingsFilter
 
 RESOURCE_GROUP_ID = ('/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47'
@@ -518,8 +518,13 @@ class EntraIDSetDiagnosticSettingsActionTest(BaseTest):
         # Registered before the cassette's own cleanup, so it runs after the cassette
         # closes and its polling never reaches the recording.
         self._entraid_setting_to_confirm = None
+        self._recorded_live = False
         self.addCleanup(self._confirm_entraid_setting_deleted)
         super().setUp()
+        # Closing the cassette writes the file is_playback() looks for, so by the time
+        # that cleanup runs it answers True whichever way this run went. Capture the
+        # mode here, while it still says which one it was.
+        self._recorded_live = not self.is_playback()
 
     def entra_policy(self, **overrides):
         action = {
@@ -618,7 +623,7 @@ class EntraIDSetDiagnosticSettingsActionTest(BaseTest):
         the cassette, where it would be recorded once and then never replay.
         """
         setting_id = self._entraid_setting_to_confirm
-        if setting_id is None or self.is_playback():
+        if setting_id is None or not self._recorded_live:
             return
 
         client = self.session.client('azure.mgmt.resource.ResourceManagementClient')
