@@ -1,11 +1,48 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 
+import os
+
+from datetime import datetime, timedelta
+
+from c7n.config import Config
 from c7n.resources import load_resources
-from c7n_gcp.query import GcpLocation
+from c7n_gcp.query import config_regions, GcpLocation
 from c7n_gcp.provider import GoogleCloud
 
 from gcp_common import BaseTest
+
+
+class ConfigRegionsTest(BaseTest):
+
+    def test_no_explicit_region(self):
+        # real gcp cli run with no --region: commands.py seeds
+        # options.region = "" and, unlike aws, the gcp provider never
+        # expands per-policy regions (GoogleCloud.initialize_policies is a
+        # no-op), so config.region stays "".
+        self.assertEqual(config_regions(Config.empty(region="")), ())
+
+    def test_region_aws_default_sentinel(self):
+        # Config.empty()'s own default region must not be treated as an
+        # explicit gcp region, whether or not AWS_DEFAULT_REGION is set.
+        default_region = os.environ.get('AWS_DEFAULT_REGION', 'us-east-1')
+        self.assertEqual(config_regions(Config.empty(region=default_region)), ())
+
+    def test_explicit_region(self):
+        self.assertEqual(
+            config_regions(Config.empty(region="us-central1")), ("us-central1",))
+
+    def test_explicit_regions(self):
+        self.assertEqual(
+            config_regions(Config.empty(regions=("us-central1", "us-east1"))),
+            ("us-central1", "us-east1"))
+
+    def test_regions_all(self):
+        self.assertEqual(config_regions(Config.empty(regions=("all",))), ())
+
+    def test_regions_all_overrides_other_entries(self):
+        self.assertEqual(
+            config_regions(Config.empty(regions=("us-central1", "all"))), ())
 
 
 def test_gcp_resource_metadata_asset_type():
@@ -40,11 +77,18 @@ def test_gcp_resource_metadata_asset_type():
         'sql-backup-run',
         'sql-ssl-cert',
         'sql-user',
+        'firestore-backup-schedule',
+        'firestore-field',
+        'firestore-index',
         'pubsub-snapshot',
         'region',
         'vertex-ai-publisher',  # Synthetic resource (no asset inventory type)
         'vertex-ai-publisher-model',  # Catalog resource (no asset inventory type)
-        'vertex-ai-location'
+        'vertex-ai-location',
+        'workspace-user',  # not a GCP resource (no asset inventory type)
+        'vertex-ai-evaluation-run',  # No asset inventory type yet
+        'vertex-ai-metadata-store-artifact',  # Not tracked by asset inventory
+        'vertex-ai-tuning-job',  # No asset inventory type yet
     ))
     missing = set()
     for k, v in GoogleCloud.resources.items():
@@ -153,3 +197,51 @@ class GcpMetricsFilterTest(BaseTest):
         self.assertFalse(SpannerDatabaseInstance.resource_type.allow_metrics_filters)
         # Ensure the metrics were NOT registered.
         self.assertFalse("metrics" in SpannerDatabaseInstance.filter_registry)
+
+
+def test_date_renders_in_the_shape_the_api_returns(test):
+    # google apis return rfc 3339, and a value filter compares those as plain
+    # strings. a space separated datetime sorts below every time on the same
+    # day, because a space sorts below the "T", so without the provider format
+    # this silently matches records older than the cutoff.
+    policy = test.load_policy({
+        'name': 'recent-custom-jobs',
+        'resource': 'gcp.vertex-ai-custom-job',
+        'filters': [{'type': 'value', 'key': 'createTime',
+                     'op': 'greater-than', 'value': '{now:-90d}'}]})
+    # bracket the expansion, so a run crossing utc midnight isn't a failure
+    before = datetime.utcnow()
+    policy.expand_variables(policy.get_variables())
+    after = datetime.utcnow()
+
+    cutoff = policy.data['filters'][0]['value']
+    # strptime pins the whole shape, not just the ends, so a format that drops
+    # the Z or the colons or fixes the time at midnight fails here
+    rendered = datetime.strptime(cutoff, '%Y-%m-%dT%H:%M:%SZ')
+    # bracket on real timestamps, so a run crossing utc midnight isn't a
+    # failure. strftime truncates the microseconds rather than rounding.
+    assert (before.replace(microsecond=0) - timedelta(days=90)
+            <= rendered
+            <= after.replace(microsecond=0) - timedelta(days=90)), cutoff
+
+    # midnight on the cutoff day is at or before the cutoff either way, so an
+    # older job must not match. it does when the cutoff carries a space.
+    older = {'createTime': f'{cutoff[:10]}T00:00:00Z'}
+    value_filter = policy.resource_manager.filters[0]
+    value_filter.annotate = False
+    assert not value_filter(older), (cutoff, older)
+
+
+def test_date_explicit_format_wins(test):
+    # a policy that wants something else still gets it
+    policy = test.load_policy({
+        'name': 'recent-custom-jobs',
+        'resource': 'gcp.vertex-ai-custom-job',
+        'filters': [{'type': 'value', 'key': 'createTime',
+                     'op': 'greater-than', 'value': '{now:-90d%Y-%m-%d}'}]})
+    before = datetime.utcnow()
+    policy.expand_variables(policy.get_variables())
+    after = datetime.utcnow()
+
+    days = {(t - timedelta(days=90)).strftime('%Y-%m-%d') for t in (before, after)}
+    assert policy.data['filters'][0]['value'] in days

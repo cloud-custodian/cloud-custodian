@@ -14,6 +14,7 @@ import re
 import sys
 import threading
 import time
+import typing
 from urllib import parse as urlparse
 from urllib.request import getproxies, proxy_bypass
 
@@ -162,9 +163,57 @@ def parse_date(v, tz=None):
     return isinstance(v, datetime) and v or None
 
 
+# ISO 8601 durations built from fixed-length units. Years and months
+# vary in length, so a duration using them does not match.
+ISO_DURATION = re.compile(r"""
+    P
+    (?:(?P<weeks>\d+(?:[.,]\d+)?)W)?
+    (?:(?P<days>\d+(?:[.,]\d+)?)D)?
+    (?:T(?=\d)
+        (?:(?P<hours>\d+(?:[.,]\d+)?)H)?
+        (?:(?P<minutes>\d+(?:[.,]\d+)?)M)?
+        (?:(?P<seconds>\d+(?:[.,]\d+)?)S)?
+    )?
+""", re.VERBOSE | re.ASCII)
+
+
+def parse_duration(v):
+    """Parse an ISO 8601 duration such as ``PT30M`` or ``P1DT12H`` to a timedelta.
+
+    Weeks stand alone, only the smallest unit may have a fraction, and either
+    ``.`` or ``,`` marks the decimal. Returns None for anything else, including
+    durations in years or months and durations too large for a timedelta.
+    """
+    if not isinstance(v, str):
+        return None
+    match = ISO_DURATION.fullmatch(v.strip())
+    if match is None:
+        return None
+    parts = {unit: n for unit, n in match.groupdict().items() if n}
+    if not parts:
+        return None
+    # ISO 8601: weeks stand alone, and only the smallest unit given may have a fraction
+    if 'weeks' in parts and len(parts) > 1:
+        return None
+    if any(sep in n for n in list(parts.values())[:-1] for sep in '.,'):
+        return None
+    try:
+        return timedelta(**{unit: float(n.replace(',', '.')) for unit, n in parts.items()})
+    except OverflowError:
+        return None
+
+
+if typing.TYPE_CHECKING:
+    from c7n.element import ElementJSONSchema
+
+
 def type_schema(
-        type_name, inherits=None, rinherit=None,
-        aliases=None, required=None, **props):
+        type_name: str,
+        inherits: list[str] | None = None,
+        rinherit: 'ElementJSONSchema | None' = None,
+        aliases: list[str] | None = None,
+        required: list[str] | None = None,
+        **props: typing.Any) -> 'ElementJSONSchema':
     """jsonschema generation helper
 
     params:
@@ -397,6 +446,24 @@ def get_partition(region):
     return REGION_PARTITION_MAP.get(region, 'aws')
 
 
+def get_partition_region(partition):
+    """A region of `partition` to call when no region is otherwise given.
+
+    For a partition's global endpoints, and to ask which regions it has.
+    us-east-1 exists only in the commercial partition, where every account has
+    it enabled, unlike some opt-in regions. Other partitions take the first
+    region botocore lists for ec2. A partition botocore doesn't know, or none
+    at all, keeps us-east-1.
+    """
+    if partition and partition != 'aws':
+        # botocore is only a dependency of the aws provider, so import it here
+        from botocore.session import get_session
+        regions = get_session().get_available_regions('ec2', partition_name=partition)
+        if regions:
+            return sorted(regions)[0]
+    return 'us-east-1'
+
+
 def generate_arn(
         service, resource, partition='aws',
         region=None, account_id=None, resource_type=None, separator='/'):
@@ -597,12 +664,14 @@ def format_string_values(obj, err_fallback=(IndexError, KeyError), formatter=Non
     if isinstance(obj, dict):
         new = {}
         for key in obj.keys():
-            new[key] = format_string_values(obj[key], formatter=formatter, *args, **kwargs)
+            new[key] = format_string_values(
+                obj[key], err_fallback, formatter, *args, **kwargs)
         return new
     elif isinstance(obj, list):
         new = []
         for item in obj:
-            new.append(format_string_values(item, formatter=formatter, *args, **kwargs))
+            new.append(format_string_values(
+                item, err_fallback, formatter, *args, **kwargs))
         return new
     elif isinstance(obj, str):
         try:
@@ -700,13 +769,20 @@ class DeferredFormatString(UserString):
 class FormatDate:
     """a datetime wrapper with extended pyformat syntax"""
 
-    date_increment = re.compile(r'\+[0-9]+[Mdh]')
+    # increments only count as a leading run, so a literal hyphen later in
+    # the spec stays literal. '%-3d' is a strftime width, not minus 3 days.
+    date_prefix = re.compile(r'^(?:[-+][0-9]+[Mdh])+')
+    date_increment = re.compile(r'[-+][0-9]+[Mdh]')
 
-    def __init__(self, d=None):
+    def __init__(self, d=None, default_format=None):
         self._d = d
+        self._default_format = default_format
 
     def __str__(self):
-        return str(self._d)
+        # varfmt hands back this object, not a string, when a value is exactly
+        # "{now}". str() has to agree with format() or that one spelling comes
+        # out in a different shape from every other.
+        return format(self)
 
     @property
     def datetime(self):
@@ -721,18 +797,23 @@ class FormatDate:
 
     def __format__(self, fmt=None):
         d = self._d
-        increments = self.date_increment.findall(fmt)
-        for i in increments:
-            p = {}
-            if i[-1] == 'M':
-                p['minutes'] = float(i[1:-1])
-            if i[-1] == 'h':
-                p['hours'] = float(i[1:-1])
-            if i[-1] == 'd':
-                p['days'] = float(i[1:-1])
-            d = d + timedelta(**p)
-        if increments:
-            fmt = self.date_increment.sub("", fmt)
+        run = self.date_prefix.match(fmt)
+        if run:
+            for i in self.date_increment.findall(run.group(0)):
+                p = {}
+                sign = -1 if i[0] == '-' else 1
+                if i[-1] == 'M':
+                    p['minutes'] = sign * float(i[1:-1])
+                if i[-1] == 'h':
+                    p['hours'] = sign * float(i[1:-1])
+                if i[-1] == 'd':
+                    p['days'] = sign * float(i[1:-1])
+                d = d + timedelta(**p)
+            fmt = fmt[run.end():]
+        # with no strftime of its own the configured default applies, offset or
+        # not, so {now} and {now:-7d} come out the same shape.
+        if not fmt and self._default_format:
+            fmt = self._default_format
         return d.__format__(fmt)
 
 
@@ -1050,13 +1131,31 @@ def select_keys(d, keys):
 def get_human_size(size, precision=2):
     # interesting discussion on 1024 vs 1000 as base
     # https://en.wikipedia.org/wiki/Binary_prefix
-    suffixes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+    suffixes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB']
     suffixIndex = 0
-    while size > 1024:
+    while size >= 1024 and suffixIndex < len(suffixes) - 1:
         suffixIndex += 1
         size = size / 1024.0
 
     return "%.*f %s" % (precision, size, suffixes[suffixIndex])
+
+
+def is_not_found(err):
+    """Attempt for an aws exception to determine if its a NotFound error.
+
+    Returns boolean.
+
+    Across the set of AWS services the error handling behavior, runs
+    across many different behavior patterns for NotFound style
+    exceptions. We want to use any unambigious signal in the error
+    code but also not flag an exception that could potentially represent
+    another error that user should be informed about.
+    """
+    code = err.response['Error']['Code']
+    for s in ('NotFound', 'NoSuch'):
+        if s in code:
+            return True
+    return False
 
 
 def get_support_region(manager):

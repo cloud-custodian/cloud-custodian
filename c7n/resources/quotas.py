@@ -19,13 +19,12 @@ from c7n.filters import ValueFilter
 from c7n.filters.metrics import MetricsFilter
 from c7n.filters.related import RelatedResourceFilter
 from c7n.manager import resources
-from c7n.query import QueryResourceManager, TypeInfo
+from c7n.query import QueryResourceManager, TypeInfo, ChildResourceManager
 from c7n.utils import local_session, type_schema, get_retry
 
 
 @resources.register('service-quota-request')
 class ServiceQuotaRequest(QueryResourceManager):
-
     class resource_type(TypeInfo):
         service = 'service-quotas'
         permission_prefix = 'servicequotas'
@@ -38,7 +37,6 @@ class ServiceQuotaRequest(QueryResourceManager):
 
 @resources.register('service-quota')
 class ServiceQuota(QueryResourceManager):
-
     batch_size = 100
 
     class resource_type(TypeInfo):
@@ -67,7 +65,7 @@ class ServiceQuota(QueryResourceManager):
                 token = None
                 kwargs = {
                     'ServiceCode': s['ServiceCode'],
-                    'MaxResults': self.batch_size
+                    'MaxResults': self.batch_size,
                 }
 
                 while True:
@@ -75,7 +73,7 @@ class ServiceQuota(QueryResourceManager):
                         kwargs['NextToken'] = token
                     response = retry(
                         getattr(client, attr),
-                        **kwargs
+                        **kwargs,
                     )
                     rquotas = {q['QuotaCode']: q for q in response['Quotas']}
                     token = response.get('NextToken')
@@ -94,13 +92,9 @@ class ServiceQuota(QueryResourceManager):
                 return quotas.values()
 
             dquotas = {
-                q['QuotaCode']: q
-                for q in _get_quotas(client, s, 'list_aws_default_service_quotas')
+                q['QuotaCode']: q for q in _get_quotas(client, s, 'list_aws_default_service_quotas')
             }
-            quotas = {
-                q['QuotaCode']: q
-                for q in _get_quotas(client, s, 'list_service_quotas')
-            }
+            quotas = {q['QuotaCode']: q for q in _get_quotas(client, s, 'list_service_quotas')}
             dquotas.update(quotas)
             return dquotas.values()
 
@@ -195,7 +189,10 @@ class UsageFilter(MetricsFilter):
     # We systematically use a start time of 24h ago. This means the min period is always 60 seconds.
     cloudwatch_min_period = 60
 
-    permisisons = ('cloudwatch:GetMetricStatistics',)
+    # GetMetricData accepts at most 500 queries per request
+    metric_data_batch_size = 500
+
+    permissions = ('cloudwatch:GetMetricData',)
 
     annotation_key = 'c7n:UsageMetric'
 
@@ -215,7 +212,7 @@ class UsageFilter(MetricsFilter):
         'Minimum': min,
         'Average': mean,
         'Sum': sum,
-        'SampleCount': len
+        'SampleCount': len,
     }
 
     percentile_regex = re.compile('p\\d{0,2}\\.{0,1}\\d{0,2}')
@@ -246,12 +243,13 @@ class UsageFilter(MetricsFilter):
         end_time = datetime.utcnow()
         start_time = end_time - timedelta(1)
 
+        total_seconds = (end_time - start_time).total_seconds()
+
         limit = self.data.get('limit', 80)
         min_period = max(self.data.get('min_period', 300), self.cloudwatch_min_period)
         hard_limit = self.data.get('hard_limit', None)
 
-        result = []
-
+        queries = []
         for r in resources:
             metric = r.get('UsageMetric')
             quota = r.get('Value')
@@ -268,26 +266,19 @@ class UsageFilter(MetricsFilter):
             else:
                 period = int(timedelta(1).total_seconds())
 
-            total_seconds = (end_time - start_time).total_seconds()
             period, metric_scale = self.scale_period(total_seconds, period, min_period)
+            queries.append((r, stat, period, metric_scale))
 
-            try:
-                res = client.get_metric_statistics(
-                    Namespace=metric['MetricNamespace'],
-                    MetricName=metric['MetricName'],
-                    Dimensions=self.get_dimensions(metric),
-                    Statistics=[stat],
-                    StartTime=start_time,
-                    EndTime=end_time,
-                    Period=period,
-                )
-            except Exception as e:
-                raise Exception(
-                    f'failed to collect metric {metric["MetricName"]}'
-                    f' namespace {metric["MetricNamespace"]}'
-                    f' for service {r.get("ServiceCode")}') from e
+        result = []
+        for i in range(0, len(queries), self.metric_data_batch_size):
+            batch = queries[i:i + self.metric_data_batch_size]
+            values = self.get_usage_values(client, batch, start_time, end_time)
 
-            if res['Datapoints']:
+            for idx, (r, stat, period, metric_scale) in enumerate(batch):
+                points = values.get(f'm{idx}')
+                if not points:
+                    continue
+                quota = r['Value']
                 if self.percentile_regex.match(stat):
                     # AWS CloudWatch supports percentile statistic as a statistic but
                     # when comparing against a dataset for service quotas we only care
@@ -299,7 +290,7 @@ class UsageFilter(MetricsFilter):
                     op = self.metric_map['Maximum']
                 else:
                     op = self.metric_map[stat]
-                m = round(op([x[stat] for x in res['Datapoints']]) / metric_scale, 2)
+                m = round(op(points) / metric_scale, 2)
                 self.log.info(f'{r.get("ServiceName")} {r.get("QuotaName")} usage: {m}/{quota}')
                 if m > (limit / 100) * quota:
                     r[self.annotation_key] = {
@@ -316,6 +307,46 @@ class UsageFilter(MetricsFilter):
                         r[self.annotation_key]['hard_limit'] = float(hard_limit)
                     result.append(r)
         return result
+
+    def get_usage_values(self, client, batch, start_time, end_time):
+        """Fetch the datapoints of a batch of quotas, keyed by query id."""
+        queries = []
+        for idx, (r, stat, period, _) in enumerate(batch):
+            metric = r['UsageMetric']
+            queries.append({
+                'Id': f'm{idx}',
+                'MetricStat': {
+                    'Metric': {
+                        'Namespace': metric['MetricNamespace'],
+                        'MetricName': metric['MetricName'],
+                        'Dimensions': self.get_dimensions(metric),
+                    },
+                    'Period': period,
+                    'Stat': stat,
+                },
+                'ReturnData': True,
+            })
+
+        values = {}
+        paginator = client.get_paginator('get_metric_data')
+        try:
+            for response in paginator.paginate(
+                    MetricDataQueries=queries, StartTime=start_time, EndTime=end_time):
+                for res in response.get('MetricDataResults', ()):
+                    if res.get('StatusCode') in ('InternalError', 'Forbidden'):
+                        r = batch[int(res['Id'][1:])][0]
+                        raise PolicyExecutionError(
+                            f'{res["StatusCode"]} collecting usage of {r.get("ServiceCode")}'
+                            f' {r.get("QuotaCode")}: {res.get("Messages")}')
+                    values.setdefault(res['Id'], []).extend(res.get('Values', ()))
+        except PolicyExecutionError:
+            raise
+        except Exception as e:
+            services = sorted({r.get('ServiceCode', '') for r, *_ in batch})
+            raise Exception(
+                f'failed to collect usage metrics for services {", ".join(services)}'
+            ) from e
+        return values
 
 
 @ServiceQuota.filter_registry.register('request-history')
@@ -341,9 +372,7 @@ class RequestHistoryFilter(RelatedResourceFilter):
     RelatedIdsExpression = 'QuotaCode'
     AnnotationKey = 'ServiceQuotaChangeHistory'
 
-    schema = type_schema(
-        'request-history', rinherit=ValueFilter.schema
-    )
+    schema = type_schema('request-history', rinherit=ValueFilter.schema)
 
     permissions = ('servicequotas:ListRequestedServiceQuotaChangeHistory',)
 
@@ -396,32 +425,126 @@ class Increase(Action):
             if not r['Adjustable']:
                 continue
             # Skip if quota equals hard_limit
-            if ('c7n:UsageMetric' in r and
-                    'hard_limit' in r['c7n:UsageMetric'] and
-                    r['c7n:UsageMetric']['quota'] == r['c7n:UsageMetric']['hard_limit']):
+            if (
+                'c7n:UsageMetric' in r
+                and 'hard_limit' in r['c7n:UsageMetric']
+                and r['c7n:UsageMetric']['quota'] == r['c7n:UsageMetric']['hard_limit']
+            ):
                 continue
             # Cap count at hard_limit if it exceeds it
-            if ('c7n:UsageMetric' in r and
-                    'hard_limit' in r['c7n:UsageMetric'] and
-                    count > r['c7n:UsageMetric']['hard_limit']):
+            if (
+                'c7n:UsageMetric' in r
+                and 'hard_limit' in r['c7n:UsageMetric']
+                and count > r['c7n:UsageMetric']['hard_limit']
+            ):
                 count = int(r['c7n:UsageMetric']['hard_limit'])
             try:
                 client.request_service_quota_increase(
                     ServiceCode=r['ServiceCode'],
                     QuotaCode=r['QuotaCode'],
-                    DesiredValue=count
+                    DesiredValue=count,
                 )
             except client.exceptions.QuotaExceededException as e:
                 error = e
                 self.log.error('Requested:%s exceeds quota limit for %s' % (count, r['QuotaCode']))
                 continue
-            except (client.exceptions.AccessDeniedException,
-                    client.exceptions.DependencyAccessDeniedException,):
+            except (
+                client.exceptions.AccessDeniedException,
+                client.exceptions.DependencyAccessDeniedException,
+            ):
                 raise PolicyExecutionError('Access Denied to increase quota: %s' % r['QuotaCode'])
-            except (client.exceptions.NoSuchResourceException,
-                    client.exceptions.InvalidResourceStateException,
-                    client.exceptions.ResourceAlreadyExistsException,) as e:
+            except (
+                client.exceptions.NoSuchResourceException,
+                client.exceptions.InvalidResourceStateException,
+                client.exceptions.ResourceAlreadyExistsException,
+            ) as e:
                 error = e
                 continue
         if error:
             raise PolicyExecutionError from error
+
+
+@resources.register('service-quota-service')
+class ServiceQuotaService(QueryResourceManager):
+    """Lists all AWS services integrated with Service Quotas.
+
+    :example:
+
+    .. code-block:: yaml
+
+        policies:
+        - name: list-service-quota-services
+          resource: aws.service-quota-service
+          filters:
+            - type: value
+              key: ServiceCode
+              value: ec2
+
+    """
+
+    class resource_type(TypeInfo):
+        service = 'service-quotas'
+        permission_prefix = 'servicequotas'
+        enum_spec = ('list_services', 'Services', None)
+        id = 'ServiceCode'
+        name = 'ServiceName'
+        # Services don't have ARNs, but we need to set an arn_type for validation
+        arn_type = 'service'
+        # Service list is the same across all regions
+        global_resource = True
+        permissions_augment = ('servicequotas:ListServices',)
+
+
+@resources.register('default-service-quota')
+class DefaultServiceQuota(ChildResourceManager):
+    """Lists default service quotas for AWS services.
+
+    This is a child resource of service-quota-service. The list_aws_default_service_quotas
+    API requires a ServiceCode parameter, so this resource enumerates quotas by iterating
+    over parent services.
+
+    :example:
+
+    .. code-block:: yaml
+
+        # Get all default quotas for all services
+        policies:
+        - name: list-all-default-quotas
+          resource: aws.default-service-quota
+
+        policies:
+        - name: list-default-quotas-for-all-services
+          resource: aws.default-service-quota
+          filters:
+            - type: value
+              key: QuotaCode
+              value: L-1216C47A
+
+        # Get default quotas only for EC2
+        policies:
+        - name: list-default-quotas-for-ec2
+          resource: aws.default-service-quota
+          query:
+            - ServiceCode: ec2
+          filters:
+            - type: value
+              key: Value
+              op: gte
+              value: 100
+
+    """
+
+    class resource_type(TypeInfo):
+        service = 'service-quotas'
+        permission_prefix = 'servicequotas'
+        enum_spec = ('list_aws_default_service_quotas', 'Quotas', None)
+        parent_spec = ('service-quota-service', 'ServiceCode', None)
+        id = 'QuotaCode'
+        arn = 'QuotaArn'
+        name = 'QuotaName'
+        # Default quotas are the same across all regions
+        global_resource = True
+        # Do NOT remove `permissions_enum` or swap to `permissions_augment` here.
+        # The automatic permission-generation does incorrect CamelCasing vs.
+        # the correct permission below.
+        permissions_enum = ('servicequotas:ListAWSDefaultServiceQuotas',)

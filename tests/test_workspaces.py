@@ -5,13 +5,30 @@ import time
 from dateutil import parser
 from unittest.mock import patch
 
-from .common import BaseTest
+from .common import BaseTest, event_data
 from c7n import filters
 from c7n.executor import MainThreadExecutor
 from c7n.resources.workspaces import Workspace
 from c7n.exceptions import PolicyExecutionError
 from c7n.testing import mock_datetime_now
 from c7n.utils import annotation
+
+
+def test_workspaces_config_source(test):
+    p = test.load_policy({
+        'name': 'workspaces-config',
+        'resource': 'aws.workspaces',
+        'mode': {'type': 'config-rule'},
+        'filters': [{'or': [
+            {'tag:Owner': 'absent'},
+            {'tag:CostCenter': 'absent'}]}]})
+    item = event_data('workspace.json', 'config')
+    source = p.resource_manager.get_source('config')
+    resource = source.load_resource(item)
+    assert resource['WorkspaceId'] == 'ws-6yy6hvh8f'
+    assert 'Id' not in resource
+    resources = p.resource_manager.filter_resources([resource])
+    assert [r['WorkspaceId'] for r in resources] == ['ws-6yy6hvh8f']
 
 
 class WorkspacesTest(BaseTest):
@@ -638,18 +655,18 @@ class TestWorkspacesWeb(BaseTest):
 class TestWorkspacesBundleDelete(BaseTest):
 
     def test_workspaces_bundle_tag(self):
-        session_factory = self.replay_flight_data("test_workspaces_bundle_tag")
+        session_factory = self.replay_flight_data("test_workspaces_bundle_tag", region="us-east-2")
         client = session_factory().client("workspaces")
 
         p = self.load_policy({
             'name': 'workspaces-bundle-tag',
             'resource': 'workspaces-bundle',
-            'filters': [{'Name': 'test'}],
+            'filters': [{'Name': 'c7ntest'}],
             'actions': [{
                 'type': 'tag',
                 'tags': {'test': 'testval'}
             }]
-        }, session_factory=session_factory)
+        }, session_factory=session_factory, config={'region': 'us-east-2'})
         resources = p.run()
         self.assertEqual(len(resources), 1)
 
@@ -657,18 +674,20 @@ class TestWorkspacesBundleDelete(BaseTest):
         self.assertIn({'Key': 'test', 'Value': 'testval'}, response.get('TagList', []))
 
     def test_workspaces_bundle_untag(self):
-        session_factory = self.replay_flight_data("test_workspaces_bundle_untag")
+        session_factory = self.replay_flight_data(
+            "test_workspaces_bundle_untag", region="us-east-2"
+        )
         client = session_factory().client("workspaces")
 
         p = self.load_policy({
             'name': 'workspaces-bundle-untag',
             'resource': 'workspaces-bundle',
-            'filters': [{'Name': 'test'}],
+            'filters': [{'Name': 'c7ntest'}],
             'actions': [{
                 'type': 'remove-tag',
                 'tags': ['test']
             }]
-        }, session_factory=session_factory)
+        }, session_factory=session_factory, config={'region': 'us-east-2'})
         resources = p.run()
         self.assertEqual(len(resources), 1)
 
@@ -676,20 +695,23 @@ class TestWorkspacesBundleDelete(BaseTest):
         self.assertNotIn({'Key': 'test', 'Value': 'testval'}, response.get('TagList', []))
 
     def test_workspaces_bundle_delete(self):
-        session_factory = self.replay_flight_data("test_workspaces_bundle_delete")
+        session_factory = self.replay_flight_data(
+            "test_workspaces_bundle_delete", region="us-east-2"
+        )
         client = session_factory().client("workspaces")
+        bundle_name = 'c7ntest-2'
 
         p = self.load_policy({
             'name': 'workspaces-bundle-delete',
             'resource': 'aws.workspaces-bundle',
-            'filters': [{'Name': 'test'}],
+            'filters': [{'Name': bundle_name}],
             'actions': [{'type': 'delete'}]
-        }, session_factory=session_factory)
+        }, session_factory=session_factory, config={'region': 'us-east-2'})
         resources = p.run()
         self.assertEqual(len(resources), 1)
-        self.assertEqual(resources[0]['Name'], 'test')
+        self.assertEqual(resources[0]['Name'], bundle_name)
         if self.recording:
             time.sleep(5)
 
         response = client.describe_workspace_bundles()['Bundles']
-        self.assertFalse(any(b['Name'] == 'test' for b in response))
+        self.assertFalse(any(b['Name'] == bundle_name for b in response))

@@ -501,7 +501,9 @@ class Time(Filter):
 
     @classmethod
     def get_tz(cls, tz):
-        found = cls.TZ_ALIASES.get(tz)
+        if not tz:
+            return None
+        found = cls.TZ_ALIASES.get(tz.lower())
         if found:
             return tzutil.gettz(found)
         return tzutil.gettz(tz.title())
@@ -559,7 +561,7 @@ class ScheduleParser:
     """Parses tag values for custom on/off hours schedules.
 
     At the minimum the ``on`` and ``off`` values are required. Each of
-    these must be seperated by a ``;`` in the format described below.
+    these must be separated by a ``;`` in the format described below.
 
     **Schedule format**::
 
@@ -649,7 +651,10 @@ class ScheduleParser:
         # parse schedule components
         pieces = tag_value.split(';')
         for piece in pieces:
-            kv = piece.split('=')
+            # strip surrounding whitespace so values with a space after the
+            # ';' separator (e.g. "off=(m-f,19); on=(m-f,7)") parse correctly.
+            # keys_are_valid()/raw_data() already tolerate such spacing.
+            kv = piece.strip().split('=')
             # components must by key=value
             if not len(kv) == 2:
                 return None

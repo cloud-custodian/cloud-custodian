@@ -13,9 +13,26 @@ from httplib2 import Http, Response
 PROJECT_ID = "cloud-custodian"
 
 
-def sanitize_project_name(dirty_str):
-    sanitized = 'projects/{}/'.format(PROJECT_ID)
-    return re.sub(r'projects/([0-9a-zA-Z_-]+)/', sanitized, dirty_str)
+def sanitize_project_name(dirty_str: str) -> str:
+    # State also includes bare project attributes and service-account email domains.
+    project_ids = set(re.findall(r'projects/([0-9a-zA-Z_-]+)/', dirty_str))
+    project_ids.update(re.findall(
+        r'"(?:project|project_id|projectId)"\s*:\s*"([0-9a-zA-Z_-]+)"',
+        dirty_str,
+    ))
+
+    for project_id in project_ids:
+        dirty_str = re.sub(
+            rf'("(?:project|project_id|projectId)"\s*:\s*)"{re.escape(project_id)}"',
+            rf'\1"{PROJECT_ID}"',
+            dirty_str,
+        )
+        dirty_str = dirty_str.replace(
+            f'@{project_id}.iam.gserviceaccount.com',
+            f'@{PROJECT_ID}.iam.gserviceaccount.com',
+        )
+
+    return re.sub(r'projects/([0-9a-zA-Z_-]+)/', f'projects/{PROJECT_ID}/', dirty_str)
 
 
 class FlightRecorder(Http):
@@ -28,20 +45,37 @@ class FlightRecorder(Http):
 
     def get_next_file_path(self, uri, method, record=True):
         uri = sanitize_project_name(uri)
-        base_name = "%s%s" % (
-            method.lower(), urlparse(uri).path.replace('/', '-').replace(':', '-'))
-        data_dir = self._data_path
+        parsed = urlparse(uri)
+        path = parsed.path.replace('/', '-').replace(':', '-')
+        base_name = "%s%s" % (method.lower(), path)
 
-        is_discovery = False
         # We don't record authentication
         if (base_name.startswith('post-oauth2-v4') or
                 base_name.startswith('post-o-oauth2') or
                 base_name.startswith('post-token')):
             return
+
+        data_dir = self._data_path
+        is_discovery = False
+
         # Use a common directory for discovery metadata across tests.
+        # Discovery docs are host-invariant, so this is keyed on path alone.
         if base_name.startswith('get-discovery'):
             data_dir = self._discovery_path
             is_discovery = True
+        else:
+            # Host-qualify the key so requests to different hosts sharing a
+            # path (e.g. Vertex AI's per-region endpoints) can't collide.
+            # New flight data is always recorded host-qualified. Data
+            # recorded before this was added has no host in its name; when
+            # replaying, prefer a host-qualified match if the fixture has
+            # one, otherwise fall back to the legacy (host-less) name.
+            host_qualified_base_name = "%s-%s%s" % (
+                method.lower(), parsed.netloc.replace(':', '-'), path)
+            if (record or
+                os.path.exists(os.path.join(data_dir, f'{host_qualified_base_name}_1.json'))
+                ):
+                base_name = host_qualified_base_name
 
         next_file = None
         while next_file is None:

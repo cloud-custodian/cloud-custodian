@@ -14,10 +14,11 @@ from unittest import mock
 from unittest import TestCase
 
 from contextlib import suppress
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError
 from dateutil.tz import tzutc
 import pytest
 from pytest_terraform import terraform
+from .zpill import ACCOUNT_ID
 
 from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.executor import MainThreadExecutor
@@ -124,18 +125,308 @@ def test_s3_assembly_detect_denied(test):
         'Logging', 'Notification', 'Lifecycle']
 
 
+def test_s3_assembly_connect_timeout(test):
+    # A bucket whose regional endpoint hangs shouldn't abort assembly of
+    # the other fields/buckets - warn and move on (c7n#10859).
+    policy = test.load_policy({'name': 's3-attrs', 'resource': 's3'})
+    assembly = s3.BucketAssembly(policy.resource_manager)
+    assembly.initialize()
+
+    client = mock.MagicMock()
+    client.meta.region_name = assembly.default_region
+    client.get_bucket_location.side_effect = ConnectTimeoutError(endpoint_url='x')
+    assembly.region_clients[assembly.default_region] = client
+
+    log_mock = mock.MagicMock()
+    test.patch(s3, 'log', log_mock)
+
+    bucket = assembly.assemble({'Name': 'zombie-bucket'})
+    assert bucket['Name'] == 'zombie-bucket'
+    assert 'Location' not in bucket
+    log_mock.warning.assert_called_once_with(
+        "Bucket: %s unable to invoke method: %s error: %s ",
+        'zombie-bucket', 'get_bucket_location', mock.ANY)
+
+
+def test_s3_assembly_endpoint_connection_error(test):
+    # An unreachable bucket endpoint (degraded region, or a bucket deleted
+    # between list_buckets and augment) shouldn't abort assembly of the
+    # rest of the account - warn and move on, same as a connect timeout,
+    # rather than assuming not-found and fabricating a default (c7n#10859).
+    policy = test.load_policy({'name': 's3-attrs', 'resource': 's3'})
+    assembly = s3.BucketAssembly(policy.resource_manager)
+    assembly.initialize()
+
+    client = mock.MagicMock()
+    client.meta.region_name = assembly.default_region
+    client.get_bucket_location.side_effect = EndpointConnectionError(endpoint_url='x')
+    assembly.region_clients[assembly.default_region] = client
+
+    bucket = assembly.assemble({'Name': 'deleted-bucket'})
+    assert bucket['Name'] == 'deleted-bucket'
+    assert 'Location' not in bucket
+
+
 def test_s3_express(test):
     session_factory = test.replay_flight_data('test_s3_express')
     p = test.load_policy(
         {'name': 's3-xpress',
          'resource': 's3-directory'},
-        config={'account_id': '644160558196', 'region': 'us-east-1'},
+        config={'account_id': ACCOUNT_ID, 'region': 'us-east-1'},
         session_factory=session_factory)
     resources = p.run()
     assert len(resources) == 1
     assert p.resource_manager.get_arns(resources) == [
         'arn:aws:s3express:us-east-1:644160558196:bucket/test-zone--use1-az4--x-s3'
     ]
+
+
+def test_s3_directory_inventory_filter(test):
+    bucket_name = 'c7n-test-inventory--use1-az4--x-s3'
+    session_factory = test.replay_flight_data('test_s3_directory_inventory_filter')
+
+    p = test.load_policy(
+        {
+            'name': 's3-directory-inventory-enabled',
+            'resource': 's3-directory',
+            'filters': [
+                {'type': 'inventory', 'key': 'IsEnabled', 'value': True},
+            ],
+        },
+        config={'account_id': ACCOUNT_ID},
+        session_factory=session_factory,
+    )
+    resources = p.run()
+    assert len(resources) == 1
+    assert resources[0]['Name'] == bucket_name
+    tag_map = {t['Key']: t['Value'] for t in resources[0]['Tags']}
+    assert 'c7n' in tag_map
+
+    inventories = resources[0]['c7n:inventories']
+    assert any(i['IsEnabled'] for i in inventories)
+
+
+def test_s3_directory_set_inventory(test):
+    bucket_name = 'c7n-test-inventory--use1-az4--x-s3'
+    destination_bucket_name = 'c7n-test-inventory-dest'
+    inventory_id = 'c7n-set-inventory-new'
+
+    factory = test.replay_flight_data('test_s3_directory_set_inventory')
+    client = factory().client('s3')
+
+    existing = client.list_bucket_inventory_configurations(
+        Bucket=bucket_name).get('InventoryConfigurationList', [])
+    assert not [i for i in existing if i['Id'] == inventory_id]
+
+    p = test.load_policy(
+        {
+            'name': 's3-directory-set-inventory',
+            'resource': 's3-directory',
+            'filters': [{'Name': bucket_name}],
+            'actions': [
+                {
+                    'type': 'set-inventory',
+                    'name': inventory_id,
+                    'destination': destination_bucket_name,
+                    'state': 'enabled',
+                    'fields': ['Size', 'LastModifiedDate'],
+                }
+            ],
+        },
+        config={'account_id': ACCOUNT_ID},
+        session_factory=factory,
+    )
+    test.addCleanup(
+        client.delete_bucket_inventory_configuration,
+        Bucket=bucket_name, Id=inventory_id)
+    resources = p.run()
+    assert len(resources) == 1
+
+    invs = client.list_bucket_inventory_configurations(
+        Bucket=bucket_name).get('InventoryConfigurationList')
+    matching = [i for i in invs if i['Id'] == inventory_id]
+    assert len(matching) == 1
+    assert matching[0]['IsEnabled'] is True
+    assert sorted(matching[0]['OptionalFields']) == ['LastModifiedDate', 'Size']
+
+
+def test_s3_directory_set_inventory_versions_invalid(test):
+    with pytest.raises(PolicyValidationError):
+        test.load_policy(
+            {
+                'name': 's3-directory-set-inventory-bad-versions',
+                'resource': 's3-directory',
+                'actions': [
+                    {
+                        'type': 'set-inventory',
+                        'name': 'c7n-set-inventory-new',
+                        'destination': 'c7n-test-inventory-dest',
+                        'versions': 'All',
+                    }
+                ],
+            },
+            validate=True,
+        )
+
+
+def test_s3_directory_set_inventory_client_region(test):
+    # this test ensures that clients for directory buckets don't carry
+    # region info since directory buckets don't have a 'Location' field
+    # but general purpose buckets do.
+    p = test.load_policy(
+        {
+            'name': 's3-directory-set-inventory-region',
+            'resource': 's3-directory',
+            'actions': [
+                {
+                    'type': 'set-inventory',
+                    'name': 'c7n-set-inventory-new',
+                    'destination': 'c7n-test-inventory-dest',
+                    'state': 'enabled',
+                }
+            ],
+        },
+        config={'account_id': ACCOUNT_ID},
+    )
+    action = p.resource_manager.actions[0]
+    bucket = {'Name': 'c7n-test-inventory--usw2-az1--x-s3'}
+
+    with mock.patch.object(s3, 'local_session') as ls:
+        action.get_client(bucket)
+
+    ls.return_value.client.assert_called_once_with('s3')
+
+
+def test_s3_directory_cross_account_no_policy(test):
+    session_factory = test.replay_flight_data('test_s3_directory_cross_account_no_policy')
+    p = test.load_policy(
+        {
+            'name': 's3-directory-cross-account-no-policy',
+            'resource': 's3-directory',
+            'filters': [
+                {'type': 'cross-account'},
+            ],
+        },
+        config={'account_id': ACCOUNT_ID},
+        session_factory=session_factory,
+    )
+    resources = p.run()
+    assert len(resources) == 0
+
+
+def test_s3_directory_augment_tags_access_denied(test):
+    p = test.load_policy(
+        {
+            'name': 's3-directory-augment-tags-denied',
+            'resource': 's3-directory',
+        },
+        config={'account_id': ACCOUNT_ID},
+    )
+    source = p.resource_manager.source
+    client = mock.MagicMock()
+    client.list_tags_for_resource.side_effect = ClientError(
+        {'Error': {'Code': 'AccessDenied', 'Message': 'not authorized'}},
+        'ListTagsForResource')
+    bucket = {'Name': 'c7n-test-augment-denied--use1-az4--x-s3'}
+    with mock.patch.object(s3, 'local_session') as ls:
+        ls.return_value.client.return_value = client
+        buckets = source.augment([bucket])
+    assert buckets[0]['Tags'] == []
+    assert buckets[0]['c7n:DeniedMethods'] == ['list_tags_for_resource']
+
+
+def test_s3_directory_bucket_policy_access_denied(test):
+    p = test.load_policy(
+        {
+            'name': 's3-directory-bucket-policy-denied',
+            'resource': 's3-directory',
+        },
+        config={'account_id': ACCOUNT_ID},
+    )
+    client = mock.MagicMock()
+    client.get_bucket_policy.side_effect = ClientError(
+        {'Error': {'Code': 'AccessDenied', 'Message': 'not authorized'}},
+        'GetBucketPolicy')
+    bucket = {'Name': 'c7n-test-policy-denied--use1-az4--x-s3'}
+    with mock.patch.object(s3, 'local_session') as ls:
+        ls.return_value.client.return_value = client
+        policy = s3.get_s3_directory_bucket_policy(p.resource_manager, bucket)
+    assert policy is None
+    assert bucket['c7n:DeniedMethods'] == ['get_bucket_policy']
+
+
+def test_s3_directory_has_statement_no_policy(test):
+    session_factory = test.replay_flight_data('test_s3_directory_has_statement_no_policy')
+    p = test.load_policy(
+        {
+            'name': 's3-directory-has-no-statement',
+            'resource': 's3-directory',
+            'filters': [
+                {
+                    'not': [
+                        {
+                            'type': 'has-statement',
+                            'statement_ids': ['DenyNonSecureTransport'],
+                        }
+                    ]
+                }
+            ],
+        },
+        config={'account_id': ACCOUNT_ID},
+        session_factory=session_factory,
+    )
+    resources = p.run()
+    assert len(resources) == 1
+
+
+def test_s3_directory_has_statement(test):
+    session_factory = test.replay_flight_data('test_s3_directory_has_statement')
+    p = test.load_policy(
+        {
+            'name': 's3-directory-has-deny-non-secure',
+            'resource': 's3-directory',
+            'filters': [
+                {
+                    'type': 'has-statement',
+                    'statements': [
+                        {
+                            'Effect': 'Deny',
+                            'Action': 's3express:*',
+                            'Condition': {
+                                'Bool': {'aws:SecureTransport': 'false'}
+                            },
+                        }
+                    ],
+                }
+            ],
+        },
+        config={'account_id': ACCOUNT_ID},
+        session_factory=session_factory,
+    )
+    resources = p.run()
+    assert len(resources) == 1
+
+
+def test_s3_directory_cross_account(test):
+    bucket_name = 'c7n-test-cross-account--use1-az4--x-s3'
+    session_factory = test.replay_flight_data('test_s3_directory_cross_account')
+
+    p = test.load_policy(
+        {
+            'name': 's3-directory-cross-account',
+            'resource': 'aws.s3-directory',
+            'filters': [
+                {'type': 'cross-account'},
+            ],
+
+        },
+        config={'account_id': ACCOUNT_ID},
+        session_factory=session_factory,
+    )
+    resources = p.run()
+    assert len(resources) == 1
+    assert resources[0]['Name'] == bucket_name
+    assert 'CrossAccountViolations' in resources[0]
 
 
 @pytest.mark.audited
@@ -723,6 +1014,20 @@ class BucketInventory(BaseTest):
                 "InventoryConfigurationList"
             )
         )
+
+    def test_set_inventory_newer_fields(self):
+        self.load_policy({
+            "name": "s3-inv",
+            "resource": "s3",
+            "actions": [{
+                "type": "set-inventory",
+                "destination": "inv-dest",
+                "name": "inv",
+                "fields": [
+                    "LifecycleExpirationDate", "IntelligentTieringReferenceDate",
+                    "ObjectLockEventHoldStatus", "ObjectLockEventHoldDuration"],
+            }],
+        }, validate=True)
 
 
 class BucketDelete(BaseTest):
