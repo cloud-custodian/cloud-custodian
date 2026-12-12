@@ -240,5 +240,7 @@ class S3FilesAccessPointTest(BaseTest):
         session.client.return_value = client
         with mock.patch('c7n.resources.s3files.local_session', return_value=session):
             p.resource_manager.actions[0].process([{'fileSystemId': 'fs-1'}])
+        client.delete_access_point.assert_called_once_with(accessPointId='fsap-1')
+        client.delete_mount_target.assert_called_once_with(mountTargetId='fsmt-1')
         client.delete_file_system.assert_called_once_with(
             fileSystemId='fs-1', forceDelete=False)
