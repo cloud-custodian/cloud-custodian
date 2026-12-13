@@ -24,6 +24,7 @@ class CostFilterTest(BaseTest):
             'resource': 'azure.vm',
             'filters': [
                 {'type': 'cost',
+                 'cost-type': 'AmortizedCost',
                  'timeframe': 'MonthToDate',
                  'op': 'eq',
                  'value': 1}]
@@ -51,6 +52,17 @@ class CostFilterTest(BaseTest):
         self._verify_expected_call(usage, 'TheLastMonth', False)
         self.assertEqual(len(result), 2)
 
+    def test_amortized_cost(self):
+        resources = [self._get_resource('vm1', 55)]
+        f = self._get_filter({'timeframe': 30, 'cost-type': 'AmortizedCost',
+                              'op': 'gt', 'value': 50}, resources)
+
+        result = f.process(resources, None)
+
+        usage = f.manager.get_client.return_value.query.usage
+        self._verify_expected_call(usage, 30, False, 'AmortizedCost')
+        self.assertEqual(result, resources)
+
     def test_rg(self):
         resources = [self._get_resource_group('rg1', 2000),
                      self._get_resource_group('rg2', 20),
@@ -75,11 +87,12 @@ class CostFilterTest(BaseTest):
         self._verify_expected_call(usage, 'WeekToDate', False)
         self.assertEqual(len(result), 1)
 
-    def _verify_expected_call(self, mock, timeframe, resource_group):
+    def _verify_expected_call(self, mock, timeframe, resource_group, cost_type='ActualCost'):
         subscription_id = self.session.get_subscription_id()
 
         mock.assert_called_once()
         definition = mock.call_args[0][1]
+        self.assertEqual(definition.type, cost_type)
 
         if isinstance(timeframe, int):
             today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)

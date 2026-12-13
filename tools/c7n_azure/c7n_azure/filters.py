@@ -1092,6 +1092,9 @@ class CostFilter(ValueFilter):
     separately (e.g. SQL Server and SQL Server Databases). Warning message is logged if we detect
     different currencies.
 
+    The filter queries ``ActualCost`` by default. Set ``cost-type`` to ``AmortizedCost``
+    to include each resource's share of prepaid reservation costs.
+
     Timeframe options:
 
       - Number of days before today
@@ -1121,18 +1124,19 @@ class CostFilter(ValueFilter):
                     op: gt
                     value: 2000
 
-    SQL servers that were cost more than 2000 in the last 30 days not including today.
+    Virtual machines with an amortized cost over 50 in the last 30 days, excluding today.
 
     .. code-block:: yaml
 
             policies:
-                - name: expensive-sql-servers
-                  resource: azure.sqlserver
+                - name: vm-amortized-cost
+                  resource: azure.vm
                   filters:
                   - type: cost
+                    cost-type: AmortizedCost
                     timeframe: 30
                     op: gt
-                    value: 2000
+                    value: 50
     """
 
     preset_timeframes = [i.value for i in TimeframeType if i.value != 'Custom']
@@ -1142,6 +1146,7 @@ class CostFilter(ValueFilter):
         required=['timeframe'],
         key=None,
         **{
+            'cost-type': {'enum': ['ActualCost', 'AmortizedCost']},
             'timeframe': {
                 'oneOf': [
                     {'enum': preset_timeframes},
@@ -1225,7 +1230,7 @@ class CostFilter(ValueFilter):
             timeframe = 'Custom'
             time_period = QueryTimePeriod(from_property=start_time, to=end_time)
 
-        definition = QueryDefinition(type='ActualCost',
+        definition = QueryDefinition(type=self.data.get('cost-type', 'ActualCost'),
                                      timeframe=timeframe,
                                      time_period=time_period,
                                      dataset=dataset)
