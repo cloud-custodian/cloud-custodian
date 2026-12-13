@@ -14,6 +14,9 @@ from unittest import mock
 from unittest import TestCase
 
 from contextlib import suppress
+import boto3
+import botocore
+from botocore.stub import Stubber
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError
 from dateutil.tz import tzutc
 import pytest
@@ -48,19 +51,25 @@ def test_s3_default_storage_class(test):
     action = policy.resource_manager.actions[0]
     bucket = {'Name': 'test-bucket', 'Location': {'LocationConstraint': 'eu-west-1'}}
     session = mock.MagicMock()
-    client = session.client.return_value
-    client.get_bucket_default_storage_class.return_value = {
-        'DefaultStorageClassConfiguration': {'DefaultStorageClass': 'STANDARD'}}
-    with mock.patch.object(s3, 'local_session', return_value=session):
+    session.client.return_value = boto3.Session(
+        region_name='eu-west-1', aws_access_key_id='test', aws_secret_access_key='test'
+    ).client('s3')
+    with Stubber(session.client.return_value) as stubber, mock.patch.object(
+            s3, 'local_session', return_value=session):
+        stubber.add_response(
+            'get_bucket_default_storage_class',
+            {'DefaultStorageClassConfiguration': {'DefaultStorageClass': 'STANDARD'}},
+            {'Bucket': 'test-bucket'})
+        stubber.add_response(
+            'put_bucket_default_storage_class', {},
+            {'Bucket': 'test-bucket',
+             'DefaultStorageClassConfiguration': {'DefaultStorageClass': 'INTELLIGENT_TIERING'}})
         assert match.process([bucket]) == [bucket]
         assert match.process([bucket]) == [bucket]
-        client.get_bucket_default_storage_class.assert_called_once_with(Bucket='test-bucket')
         action.process([bucket])
         assert match.process([bucket]) == []
         action.process([bucket])
-    client.put_bucket_default_storage_class.assert_called_once_with(
-        Bucket='test-bucket',
-        DefaultStorageClassConfiguration={'DefaultStorageClass': 'INTELLIGENT_TIERING'})
+        stubber.assert_no_pending_responses()
     assert session.client.call_args_list == [
         mock.call('s3', region_name='eu-west-1', config=mock.ANY)] * 2
 
@@ -104,6 +113,37 @@ def test_s3_default_storage_class_invalid(test, section, kind):
                 'resource': 's3',
                 section: [{'type': kind, **opts}],
             }, validate=True)
+
+
+@pytest.mark.parametrize('section,kind', [
+    ('filters', 'default-storage-class'), ('actions', 'set-default-storage-class')])
+def test_s3_default_storage_class_old_botocore(test, section, kind):
+    with mock.patch.object(botocore, '__version__', '1.44.13'):
+        with pytest.raises(PolicyValidationError, match='1.44.14'):
+            test.load_policy({
+                'name': 'old-sdk',
+                'resource': 's3',
+                section: [{'type': kind, 'value': 'STANDARD'}],
+            }, validate=True)
+
+
+def test_s3_default_storage_class_multiple_buckets(test):
+    policy = test.load_policy({
+        'name': 'select-buckets',
+        'resource': 's3',
+        'filters': [{'type': 'default-storage-class', 'value': 'INTELLIGENT_TIERING'}],
+    })
+    buckets = [{'Name': name} for name in ('first', 'second', 'third')]
+
+    def get_default(Bucket):
+        value = 'STANDARD' if Bucket == 'second' else 'INTELLIGENT_TIERING'
+        return {'DefaultStorageClassConfiguration': {'DefaultStorageClass': value}}
+
+    with mock.patch.object(s3, 'local_session') as session:
+        client = session.return_value.client.return_value
+        client.get_bucket_default_storage_class.side_effect = get_default
+        matches = policy.resource_manager.filters[0].process(buckets)
+    assert [b['Name'] for b in matches] == ['first', 'third']
 
 
 def test_s3_assembly_validate(test):
