@@ -37,6 +37,75 @@ from .common import (
 )
 
 
+def test_s3_default_storage_class(test):
+    policy = test.load_policy({
+        'name': 's3-default-storage-class',
+        'resource': 'aws.s3',
+        'filters': [{'type': 'default-storage-class', 'value': 'STANDARD'}],
+        'actions': [{'type': 'set-default-storage-class', 'value': 'INTELLIGENT_TIERING'}],
+    }, validate=True)
+    match = policy.resource_manager.filters[0]
+    action = policy.resource_manager.actions[0]
+    bucket = {'Name': 'test-bucket', 'Location': {'LocationConstraint': 'eu-west-1'}}
+    session = mock.MagicMock()
+    client = session.client.return_value
+    client.get_bucket_default_storage_class.return_value = {
+        'DefaultStorageClassConfiguration': {'DefaultStorageClass': 'STANDARD'}}
+    with mock.patch.object(s3, 'local_session', return_value=session):
+        assert match.process([bucket]) == [bucket]
+        assert match.process([bucket]) == [bucket]
+        client.get_bucket_default_storage_class.assert_called_once_with(Bucket='test-bucket')
+        action.process([bucket])
+        assert match.process([bucket]) == []
+        action.process([bucket])
+    client.put_bucket_default_storage_class.assert_called_once_with(
+        Bucket='test-bucket',
+        DefaultStorageClassConfiguration={'DefaultStorageClass': 'INTELLIGENT_TIERING'})
+    assert session.client.call_args_list == [
+        mock.call('s3', region_name='eu-west-1', config=mock.ANY)] * 2
+
+
+def test_s3_default_storage_class_reset(test):
+    policy = test.load_policy({
+        'name': 'reset-default',
+        'resource': 's3',
+        'actions': [{'type': 'set-default-storage-class', 'value': 'STANDARD'}],
+    }, validate=True)
+    with mock.patch.object(s3, 'local_session') as session:
+        policy.resource_manager.actions[0].process([{'Name': 'test-bucket'}])
+        client = session.return_value.client.return_value
+        client.get_bucket_default_storage_class.assert_not_called()
+        client.put_bucket_default_storage_class.assert_called_once_with(
+            Bucket='test-bucket',
+            DefaultStorageClassConfiguration={'DefaultStorageClass': 'STANDARD'})
+
+
+def test_s3_default_storage_class_access_denied(test):
+    policy = test.load_policy({
+        'name': 'read-default',
+        'resource': 's3',
+        'filters': [{'type': 'default-storage-class', 'value': 'STANDARD'}],
+    })
+    with mock.patch.object(s3, 'local_session') as session:
+        client = session.return_value.client.return_value
+        client.get_bucket_default_storage_class.side_effect = ClientError(
+            {'Error': {'Code': 'AccessDenied'}}, 'GetBucketDefaultStorageClass')
+        with pytest.raises(ClientError):
+            policy.resource_manager.filters[0].process([{'Name': 'test-bucket'}])
+
+
+@pytest.mark.parametrize('section,kind', [
+    ('filters', 'default-storage-class'), ('actions', 'set-default-storage-class')])
+def test_s3_default_storage_class_invalid(test, section, kind):
+    for opts in ({}, {'value': 'GLACIER'}):
+        with pytest.raises(PolicyValidationError):
+            test.load_policy({
+                'name': 'invalid-default',
+                'resource': 's3',
+                section: [{'type': kind, **opts}],
+            }, validate=True)
+
+
 def test_s3_assembly_validate(test):
 
     for tcase in ('all', 'none', 'detect', ['Website', 'Replication']):
