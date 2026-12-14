@@ -2168,9 +2168,9 @@ class EntraIDOrganizationTest(BaseTest):
         self.assertEqual(filtered[0]['id'], 'org1')
         self.assertEqual(filtered[0]['lockoutThreshold'], 12)
 
-    @patch('c7n_azure.resources.entraid_organization.requests.get')
+    @patch('c7n_azure.resources.entraid_organization.requests.request')
     @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.get_client')
-    def test_make_graph_request_beta_api(self, mock_get_client, mock_requests_get):
+    def test_make_graph_request_beta_api(self, mock_get_client, mock_requests_request):
         """Test make_graph_request method for beta API endpoints"""
         # Setup mock session and credentials
         mock_token = Mock()
@@ -2192,7 +2192,7 @@ class EntraIDOrganizationTest(BaseTest):
             }]
         }
         mock_response.raise_for_status = Mock()
-        mock_requests_get.return_value = mock_response
+        mock_requests_request.return_value = mock_response
 
         policy = self.load_policy({
             'name': 'test-beta-api',
@@ -2202,11 +2202,12 @@ class EntraIDOrganizationTest(BaseTest):
         resource_mgr = policy.resource_manager
         result = resource_mgr.make_graph_request('directorySettingTemplates')
 
-        # Verify beta API was called
-        mock_requests_get.assert_called_once()
-        call_args = mock_requests_get.call_args
-        self.assertIn('beta', call_args[0][0])
-        self.assertIn('directorySettingTemplates', call_args[0][0])
+        # Verify the beta API was called; request() takes (method, url)
+        mock_requests_request.assert_called_once()
+        call_args = mock_requests_request.call_args
+        self.assertEqual(call_args[0][0], 'GET')
+        self.assertIn('beta', call_args[0][1])
+        self.assertIn('directorySettingTemplates', call_args[0][1])
 
         # Verify headers
         headers = call_args[1]['headers']
@@ -2216,9 +2217,10 @@ class EntraIDOrganizationTest(BaseTest):
         # Verify result
         self.assertEqual(result['value'][0]['id'], 'template1')
 
-    @patch('c7n_azure.resources.entraid_organization.requests.get')
+    @patch('c7n_azure.resources.entraid_organization.requests.request')
     @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.get_client')
-    def test_make_graph_request_beta_api_http_error(self, mock_get_client, mock_requests_get):
+    def test_make_graph_request_beta_api_http_error(
+            self, mock_get_client, mock_requests_request):
         """Test make_graph_request error handling for beta API HTTP errors"""
         # Setup mock session and credentials
         mock_token = Mock()
@@ -2234,7 +2236,7 @@ class EntraIDOrganizationTest(BaseTest):
         # Setup mock response to raise HTTP error
         mock_response = Mock()
         mock_response.raise_for_status.side_effect = requests.HTTPError('403 Forbidden')
-        mock_requests_get.return_value = mock_response
+        mock_requests_request.return_value = mock_response
 
         policy = self.load_policy({
             'name': 'test-beta-api-error',
@@ -2559,6 +2561,278 @@ class EntraIDOrganizationTest(BaseTest):
         self.assertEqual(
             parent.call_args.args,
             ('identity/conditionalAccess/namedLocations', 'POST', {'displayName': 'x'}))
+
+    # --- update-directory-setting action ---------------------------------
+
+    TEMPLATE_ID = '5cf42378-d67d-4f36-ba46-e8b86229381d'
+    SETTING_ID = '7a1c3f22-4b9e-4d7a-9c21-8f3b2e6d5a04'
+
+    # The names, order and string typing below are what /beta/settings returns
+    # for the Password Rule Settings template; only LockoutThreshold is made
+    # non-compliant, so the action has exactly one entry to change.
+    PASSWORD_SETTING = {
+        'id': SETTING_ID,
+        'templateId': TEMPLATE_ID,
+        'values': [
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '60'},
+            {'name': 'LockoutThreshold', 'value': '15'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ],
+    }
+
+    OTHER_TEMPLATE_ID = 'dffd5d46-95e8-4d64-b3b2-ca6a6e4c5a1f'
+
+    # A second template and the setting made from it. Both carry a
+    # LockoutThreshold, so picking the wrong one still writes rather than
+    # bailing out, and the test can tell which was chosen.
+    OTHER_TEMPLATE = {'id': OTHER_TEMPLATE_ID, 'displayName': 'Consent Policy Settings'}
+
+    OTHER_SETTING = {
+        'id': 'b4e2a8c7-1d93-4f05-8a6e-2c7b9d3f1e40',
+        'templateId': OTHER_TEMPLATE_ID,
+        'values': [{'name': 'LockoutThreshold', 'value': '15'}],
+    }
+
+    def _directory_setting_side_effect(self, templates=None, settings=None):
+        """Serve the org enumeration, the setting templates and the settings."""
+        if templates is None:
+            templates = [{'id': self.TEMPLATE_ID, 'displayName': 'Password Rule Settings'}]
+        if settings is None:
+            settings = [self.PASSWORD_SETTING]
+
+        def side_effect(endpoint, method='GET', data=None):
+            if endpoint == 'organization':
+                return {'value': [{'id': 'tenant-1', 'displayName': 'Contoso'}]}
+            if endpoint == 'directorySettingTemplates':
+                return {'value': [dict(t) for t in templates]}
+            if endpoint == 'settings':
+                return {'value': [dict(s) for s in settings]}
+            return None
+        return side_effect
+
+    @staticmethod
+    def _patch_calls(mock_graph_request):
+        return [c for c in mock_graph_request.call_args_list
+                if c.kwargs.get('method') == 'PATCH']
+
+    def _lockout_policy(self, values=None):
+        return {
+            'name': 'lockout-threshold-remediate',
+            'resource': 'azure.entraid-organization',
+            'actions': [{
+                'type': 'update-directory-setting',
+                'template_display_name': 'Password Rule Settings',
+                'values': values if values is not None else {'LockoutThreshold': '10'},
+            }]
+        }
+
+    def test_entraid_organization_update_directory_setting_schema_validate(self):
+        """A template name and one string value is a valid action"""
+        with self.sign_out_patch():
+            p = self.load_policy(self._lockout_policy(), validate=True)
+            assert p
+
+    def test_entraid_organization_update_directory_setting_rejects_bare_action_name(self):
+        """The bare string form carries neither required property"""
+        with self.sign_out_patch():
+            with pytest.raises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-update-directory-setting-bare',
+                    'resource': 'azure.entraid-organization',
+                    'actions': ['update-directory-setting']
+                }, validate=True)
+
+    def test_entraid_organization_update_directory_setting_rejects_an_unquoted_number(self):
+        """Graph stores every directory setting value as a string"""
+        with self.sign_out_patch():
+            with pytest.raises(PolicyValidationError):
+                self.load_policy(
+                    self._lockout_policy({'LockoutThreshold': 10}), validate=True)
+
+    def test_entraid_organization_update_directory_setting_rejects_empty_values(self):
+        """An empty values object would patch nothing"""
+        with self.sign_out_patch():
+            with pytest.raises(PolicyValidationError):
+                self.load_policy(self._lockout_policy({}), validate=True)
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_sends_the_whole_collection(
+            self, mock_graph_request):
+        """Entries the policy does not name are sent back unchanged, not dropped"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect()
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        patches = self._patch_calls(mock_graph_request)
+        assert len(patches) == 1
+        assert patches[0].args[0] == f'settings/{self.SETTING_ID}'
+        assert patches[0].kwargs['data'] == {'values': [
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '60'},
+            {'name': 'LockoutThreshold', 'value': '10'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ]}
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_is_a_no_op_when_compliant(
+            self, mock_graph_request):
+        """A setting that already holds those values is left alone"""
+        compliant = dict(self.PASSWORD_SETTING, values=[
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '60'},
+            {'name': 'LockoutThreshold', 'value': '10'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ])
+        mock_graph_request.side_effect = self._directory_setting_side_effect(
+            settings=[compliant])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        assert self._patch_calls(mock_graph_request) == []
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_without_the_template(
+            self, mock_graph_request):
+        """A tenant whose template list has no such name is left alone"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect(templates=[])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        assert self._patch_calls(mock_graph_request) == []
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_without_the_setting(
+            self, mock_graph_request):
+        """A template the tenant never configured has no setting to patch"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect(settings=[])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        assert self._patch_calls(mock_graph_request) == []
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_with_an_unknown_value_name(
+            self, mock_graph_request):
+        """A name the setting does not carry is refused rather than added"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect()
+
+        p = self.load_policy(self._lockout_policy({'LockoutThresold': '10'}))
+        p.run()
+
+        assert self._patch_calls(mock_graph_request) == []
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_patches_a_partial_match(
+            self, mock_graph_request):
+        """One name already compliant does not stop the others being written"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect()
+
+        p = self.load_policy(self._lockout_policy({
+            'LockoutThreshold': '15',           # already what the tenant has
+            'LockoutDurationInSeconds': '300',  # the one that needs changing
+        }))
+        p.run()
+
+        patches = self._patch_calls(mock_graph_request)
+        assert len(patches) == 1
+        assert patches[0].kwargs['data'] == {'values': [
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '300'},
+            {'name': 'LockoutThreshold', 'value': '15'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ]}
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_keeps_unknown_properties(
+            self, mock_graph_request):
+        """A property this action does not know about survives the round trip"""
+        setting = dict(self.PASSWORD_SETTING, values=[
+            {'name': 'LockoutThreshold', 'value': '15', 'isDefault': False},
+            {'name': 'BannedPasswordList', 'value': 'contoso'},
+        ])
+        mock_graph_request.side_effect = self._directory_setting_side_effect(
+            settings=[setting])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        patches = self._patch_calls(mock_graph_request)
+        assert patches[0].kwargs['data'] == {'values': [
+            {'name': 'LockoutThreshold', 'value': '10', 'isDefault': False},
+            {'name': 'BannedPasswordList', 'value': 'contoso'},
+        ]}
+
+    def test_entraid_organization_update_directory_setting_patches_the_beta_root(self):
+        """The PATCH reaches beta/settings/{id}, and a 204 is a success not a decode failure"""
+        p = self.load_policy(self._lockout_policy())
+        manager = p.resource_manager
+        action = manager.actions[0]
+
+        mock_session = Mock()
+        mock_token = Mock()
+        mock_token.token = 'fake-token'
+        mock_session.credentials.get_token.return_value = mock_token
+        mock_session._initialize_session.return_value = None
+
+        # A real Response, so .json() on the empty body would raise
+        response = requests.models.Response()
+        response.status_code = 204
+        response._content = b''
+
+        templates = [{'id': self.TEMPLATE_ID, 'displayName': 'Password Rule Settings'}]
+
+        with patch.object(manager, 'get_client', return_value=mock_session), \
+                patch.object(EntraIDOrganization, 'get_directory_setting_templates',
+                             return_value=templates), \
+                patch.object(EntraIDOrganization, 'get_directory_setting_for_template',
+                             return_value=dict(self.PASSWORD_SETTING)), \
+                patch('c7n_azure.resources.entraid_organization.requests.request',
+                      return_value=response) as mock_request:
+            action.process([])
+
+        args, kwargs = mock_request.call_args
+        assert args == (
+            'PATCH',
+            f'https://graph.microsoft.com/beta/settings/{self.SETTING_ID}')
+        assert kwargs['json'] == {'values': [
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '60'},
+            {'name': 'LockoutThreshold', 'value': '10'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ]}
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_picks_by_name_not_position(
+            self, mock_graph_request):
+        """With another template and setting listed first, neither lookup takes the first"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect(
+            templates=[
+                self.OTHER_TEMPLATE,
+                {'id': self.TEMPLATE_ID, 'displayName': 'Password Rule Settings'},
+            ],
+            settings=[self.OTHER_SETTING, self.PASSWORD_SETTING])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        patches = self._patch_calls(mock_graph_request)
+        assert len(patches) == 1
+        assert patches[0].args[0] == f'settings/{self.SETTING_ID}'
 
 
 class EntraIDConditionalAccessTest(BaseTest):
