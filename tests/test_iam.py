@@ -1,6 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 import json
+import logging
 import os
 import tempfile
 import time
@@ -49,7 +50,10 @@ from c7n.resources.iam import (
     UserRemoveTag,
     UserTag,
     UserServiceSpecificCredentials,
+    PolicyDenyPermissions,
 )
+from c7n.resources import iam as iam_module
+from c7n.utils import local_session
 
 
 class UserCredentialReportTest(BaseTest):
@@ -2163,6 +2167,692 @@ def test_iam_delete_certificate_action(test, iam_delete_certificate):
     # certificate now no longer exists:
     with pytest.raises(client.exceptions.NoSuchEntityException):
         client.get_server_certificate(ServerCertificateName=iam_cert_name)
+
+
+DENY_SID = 'c7nDenyPermissions'
+
+ALLOW_ALL = {'Effect': 'Allow', 'Action': '*', 'Resource': '*'}
+
+PROBE_ARN = 'arn:aws:iam::644160558196:policy/probe'
+
+SCOPE_ALL = {'Resource': ['*']}
+
+KEY_ARN = 'arn:aws:kms:us-east-1:644160558196:key/abc-123'
+
+
+def deny_stmt(actions, sid=DENY_SID, **scope):
+    return {
+        'Sid': sid,
+        'Effect': 'Deny',
+        'Action': list(actions),
+        **(scope or {'Resource': ['*']}),
+    }
+
+
+def test_apply_deny_statement_appends_when_absent():
+    statements = [dict(ALLOW_ALL, Sid='A')]
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['kms:Decrypt', 'kms:ReEncryptFrom'], SCOPE_ALL, DENY_SID)
+
+    assert changed is True
+    assert result == [
+        dict(ALLOW_ALL, Sid='A'),
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom']),
+    ]
+
+
+def test_apply_deny_statement_is_idempotent():
+    statements = [dict(ALLOW_ALL, Sid='A'), deny_stmt(['kms:Decrypt'])]
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+    assert changed is False
+    # unchanged means the same list object back, not a rebuilt copy
+    assert result is statements
+
+
+def test_apply_deny_statement_ignores_action_order():
+    # The filter may hand back actions in any order; that must not cost a
+    # policy version, since a managed policy only keeps five.
+    statements = [deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom'])]
+    _, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['kms:ReEncryptFrom', 'kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+    assert changed is False
+
+
+def test_apply_deny_statement_replaces_rather_than_duplicating():
+    statements = [dict(ALLOW_ALL, Sid='A'), deny_stmt(['kms:Decrypt'])]
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['kms:Decrypt', 'kms:ReEncryptFrom'], SCOPE_ALL, DENY_SID)
+
+    assert changed is True
+    assert [s for s in result if s.get('Sid') == DENY_SID] == [
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom'])]
+
+
+def test_apply_deny_statement_leaves_a_foreign_sid_alone():
+    statements = [deny_stmt(['kms:Decrypt'], sid='someone-elses')]
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+    assert changed is True
+    assert result == [
+        deny_stmt(['kms:Decrypt'], sid='someone-elses'),
+        deny_stmt(['kms:Decrypt']),
+    ]
+
+
+def test_apply_deny_statement_merge_unions_existing_actions():
+    statements = [deny_stmt(['kms:Decrypt'])]
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
+
+    assert changed is True
+    assert result == [deny_stmt(['kms:Decrypt', 's3:GetObject'])]
+
+
+def test_apply_deny_statement_merge_is_idempotent():
+    statements = [deny_stmt(['kms:Decrypt', 's3:GetObject'])]
+    _, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
+
+    assert changed is False
+
+
+def test_apply_deny_statement_refuses_a_statement_it_did_not_write():
+    # Carries the sid but also a Condition, so rewriting it into the managed
+    # shape would drop the condition and narrow what it denies.
+    statements = [{
+        'Sid': DENY_SID, 'Effect': 'Deny',
+        'Action': ['kms:Decrypt'], 'Resource': ['*'],
+        'Condition': {'StringNotEquals': {'aws:SourceVpc': 'vpc-0123456789abcdef0'}}}]
+
+    with pytest.raises(ValueError, match='was not written by this action'):
+        PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+
+def test_apply_deny_statement_refuses_a_scalar_action():
+    # This action only ever writes sorted lists, and IAM hands a document
+    # back as its author wrote it, so a bare string under our sid is
+    # somebody else's statement however much the rest of it looks like ours.
+    statements = [{
+        'Sid': DENY_SID, 'Effect': 'Deny',
+        'Action': 'kms:Decrypt', 'Resource': ['*']}]
+
+    with pytest.raises(ValueError, match='was not written by this action'):
+        PolicyDenyPermissions.apply_deny_statement(
+            statements, ['s3:GetObject'], SCOPE_ALL, DENY_SID, merge=True)
+
+
+def test_apply_deny_statement_refuses_an_allow_with_its_sid():
+    statements = [{
+        'Sid': DENY_SID, 'Effect': 'Allow',
+        'Action': ['kms:Decrypt'], 'Resource': ['*']}]
+
+    with pytest.raises(ValueError, match='was not written by this action'):
+        PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+
+def test_apply_deny_statement_refuses_a_scalar_scope():
+    # Terraform's jsonencode and the IAM console both write Resource as a
+    # bare string, and this action never does. "*" and ["*"] mean the same
+    # thing to IAM, but the statement is still not ours to rewrite.
+    statements = [{
+        'Sid': DENY_SID, 'Effect': 'Deny',
+        'Action': ['kms:Decrypt'], 'Resource': '*'}]
+
+    with pytest.raises(ValueError, match='was not written by this action'):
+        PolicyDenyPermissions.apply_deny_statement(
+            statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID, merge=True)
+
+
+def test_apply_deny_statement_refuses_a_scope_change_while_merging():
+    # The actions denied so far were denied everywhere. Carrying them onto a
+    # NotResource would allow them on the excepted key, which is not what
+    # narrowing the scope for a new action asked for.
+    statements = [deny_stmt(['kms:Decrypt'])]
+
+    with pytest.raises(ValueError, match='refusing to move them'):
+        PolicyDenyPermissions.apply_deny_statement(
+            statements, ['s3:GetObject'], {'NotResource': [KEY_ARN]},
+            DENY_SID, merge=True)
+
+
+def test_apply_deny_statement_refuses_duplicate_sids():
+    # Each passes the shape check on its own, but the rebuild keeps one
+    # statement, so the other's deny would be dropped.
+    statements = [
+        deny_stmt(['kms:Decrypt']),
+        deny_stmt(['s3:GetObject'], NotResource=['arn:aws:s3:::keep']),
+    ]
+
+    with pytest.raises(ValueError, match='carry the sid'):
+        PolicyDenyPermissions.apply_deny_statement(statements, ['kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+
+def test_apply_deny_statement_ignores_scope_order():
+    # A resources list built from a set arrives in a different order each
+    # run. That must not read as a change and cost a policy version.
+    statements = [deny_stmt(['kms:Decrypt'], Resource=['arn:a', 'arn:b'])]
+    _, changed = PolicyDenyPermissions.apply_deny_statement(
+        statements, ['kms:Decrypt'], {'Resource': ['arn:b', 'arn:a']}, DENY_SID)
+
+    assert changed is False
+
+
+def test_apply_deny_statement_deduplicates_actions():
+    result, _ = PolicyDenyPermissions.apply_deny_statement(
+        [], ['kms:Decrypt', 'kms:Decrypt'], SCOPE_ALL, DENY_SID)
+
+    assert result[-1]['Action'] == ['kms:Decrypt']
+
+
+def test_apply_deny_statement_takes_a_not_resource_scope():
+    result, changed = PolicyDenyPermissions.apply_deny_statement(
+        [], ['kms:Decrypt'], {'NotResource': [KEY_ARN]}, DENY_SID)
+
+    assert changed is True
+    assert result == [deny_stmt(['kms:Decrypt'], NotResource=[KEY_ARN])]
+    assert 'Resource' not in result[0]
+
+
+class LimitExceeded(ClientError):
+    # botocore's is a ClientError subclass, and process() has an
+    # `except ClientError` arm, so a bare Exception would take a path that
+    # does not exist in production - and would skip manager.retry entirely,
+    # since get_retry only inspects ClientError.
+    def __init__(self, message=''):
+        super().__init__(
+            {'Error': {'Code': 'LimitExceeded', 'Message': message}},
+            'CreatePolicyVersion')
+
+
+def make_resource():
+    # DefaultVersionId is deliberately stale: the action must ignore it and
+    # re-read the live default, so no test here depends on its value.
+    return {'Arn': PROBE_ARN, 'DefaultVersionId': 'stale'}
+
+
+def make_client(version_count=1, statements=None, at_cap=False):
+    client = mock.MagicMock()
+    client.exceptions.LimitExceededException = LimitExceeded
+    client.get_policy.return_value = {
+        'Policy': {'DefaultVersionId': f'v{version_count}'}}
+    client.get_policy_version.return_value = {
+        'PolicyVersion': {'Document': {
+            'Version': '2012-10-17',
+            'Statement': statements if statements is not None else [dict(ALLOW_ALL)],
+        }}}
+    if at_cap:
+        # IAM only reports the cap when the write is attempted, and the
+        # message is the only thing telling it apart from a size limit.
+        client.create_policy_version.side_effect = [
+            LimitExceeded('Cannot exceed quota for PolicyVersionsPerPolicy: 5'), None]
+    # CreateDate deliberately runs opposite to VersionId, so a test asserting
+    # the "oldest" version was pruned pins sorting by date and not by id.
+    client.list_policy_versions.return_value = {
+        'Versions': [
+            {'VersionId': f'v{i}',
+             'IsDefaultVersion': i == version_count,
+             'CreateDate': parser.parse(f'2026-01-{version_count - i + 1:02d}T00:00:00Z')}
+            for i in range(1, version_count + 1)
+        ]}
+    return client
+
+
+def run_action(test, action_data, resource, client, filters=None):
+    policy_data = {
+        'name': 'iam-policy-deny',
+        'resource': 'aws.iam-policy',
+        'actions': [action_data]}
+    if filters is not None:
+        policy_data['filters'] = filters
+    p = test.load_policy(policy_data)
+    with mock.patch.object(iam_module, 'local_session') as ls:
+        ls.return_value.client.return_value = client
+        p.resource_manager.actions[0].process([resource])
+
+
+def test_deny_permissions_writes_the_document(test):
+    resource = make_resource()
+    client = make_client()
+
+    run_action(
+        test,
+        {'type': 'deny-permissions', 'actions': ['kms:Decrypt', 'kms:ReEncryptFrom']},
+        resource, client)
+
+    client.delete_policy_version.assert_not_called()
+    client.create_policy_version.assert_called_once()
+
+    kwargs = client.create_policy_version.call_args.kwargs
+    assert kwargs['PolicyArn'] == PROBE_ARN
+    assert kwargs['SetAsDefault'] is True
+
+    document = json.loads(kwargs['PolicyDocument'])
+    assert document['Version'] == '2012-10-17'
+    assert document['Statement'] == [
+        dict(ALLOW_ALL),
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom']),
+    ]
+
+
+def test_deny_permissions_scopes_resources(test):
+    key_arn = 'arn:aws:kms:us-west-2:644160558196:key/abc'
+    resource = make_resource()
+    client = make_client()
+
+    run_action(
+        test,
+        {'type': 'deny-permissions',
+         'actions': ['kms:Decrypt'],
+         'resources': [key_arn]},
+        resource, client)
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'][-1]['Resource'] == [key_arn]
+
+
+def test_deny_permissions_skips_when_already_applied(test):
+    resource = make_resource()
+    client = make_client(
+        statements=[dict(ALLOW_ALL), deny_stmt(['kms:Decrypt'])])
+
+    run_action(
+        test,
+        {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
+        resource, client)
+
+    client.create_policy_version.assert_not_called()
+    client.list_policy_versions.assert_not_called()
+
+
+def test_deny_permissions_skips_at_the_version_cap_without_prune(test, caplog):
+    # Freeing a slot means deleting a version someone may be keeping to roll
+    # back to. Appending a Deny should not do that on its own, so leave the
+    # policy alone and say why.
+    resource = make_resource()
+    client = make_client(version_count=5, at_cap=True)
+
+    with caplog.at_level(logging.WARNING):
+        run_action(
+            test,
+            {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
+            resource, client)
+
+    client.delete_policy_version.assert_not_called()
+    assert client.create_policy_version.call_count == 1
+    assert 'five version cap' in caplog.text
+
+
+def test_deny_permissions_prunes_oldest_non_default_at_cap(test):
+    resource = make_resource()
+    client = make_client(version_count=5, at_cap=True)
+
+    run_action(
+        test,
+        {'type': 'deny-permissions',
+         'actions': ['kms:Decrypt'],
+         'prune-versions': True},
+        resource, client)
+
+    # v5 is the default and cannot go; v4 is the oldest of the rest by CreateDate
+    client.delete_policy_version.assert_called_once_with(
+        PolicyArn=PROBE_ARN, VersionId='v4')
+    # first write hit the cap, the second landed after the prune
+    assert client.create_policy_version.call_count == 2
+
+
+def test_deny_permissions_skips_aws_managed_policies(test):
+    resource = {
+        'Arn': 'arn:aws:iam::aws:policy/AWSHealthFullAccess',
+        'DefaultVersionId': 'v1',
+        'c7n:policy': {'Document': {'Statement': [dict(ALLOW_ALL)]}},
+    }
+    client = make_client()
+
+    run_action(
+        test,
+        {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
+        resource, client)
+
+    client.create_policy_version.assert_not_called()
+
+
+def test_deny_permissions_rereads_the_live_default_version(test):
+    # The resource dict carries a stale DefaultVersionId, since c7n caches
+    # resources for 15 minutes; writing from it would revert anything changed
+    # in between.
+    resource = make_resource()
+    client = make_client(version_count=3)
+
+    run_action(
+        test,
+        {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
+        resource, client)
+
+    client.get_policy.assert_called_once_with(PolicyArn=PROBE_ARN)
+    client.get_policy_version.assert_called_once_with(
+        PolicyArn=PROBE_ARN, VersionId='v3')
+    client.create_policy_version.assert_called_once()
+
+
+def test_deny_permissions_matched_takes_actions_from_the_filter(test):
+    resource = make_resource()
+    resource['c7n:perm-matches'] = [
+        {'EvalActionName': 'kms:ReEncryptFrom', 'EvalDecision': 'allowed'},
+        {'EvalActionName': 'kms:Decrypt', 'EvalDecision': 'allowed'},
+    ]
+    client = make_client()
+
+    run_action(
+        test,
+        {'type': 'deny-permissions', 'actions': 'matched'},
+        resource, client,
+        filters=[{
+            'type': 'check-permissions',
+            'match': 'allowed',
+            'actions': ['kms:Decrypt', 'kms:ReEncryptFrom']}])
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'][-1]['Action'] == ['kms:Decrypt', 'kms:ReEncryptFrom']
+
+
+def test_deny_permissions_matched_keeps_earlier_denies(test):
+    # An earlier run denied the KMS actions. The simulator now reports them as
+    # explicitDeny, so check-permissions leaves them out of c7n:perm-matches and
+    # hands over only the newly allowed s3:GetObject. Rewriting the Deny from
+    # that alone would lift the KMS denies.
+    resource = make_resource()
+    resource['c7n:perm-matches'] = [
+        {'EvalActionName': 's3:GetObject', 'EvalDecision': 'allowed'},
+    ]
+    client = make_client(statements=[
+        dict(ALLOW_ALL),
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom']),
+    ])
+
+    run_action(
+        test,
+        {'type': 'deny-permissions', 'actions': 'matched'},
+        resource, client,
+        filters=[{
+            'type': 'check-permissions',
+            'match': 'allowed',
+            'match-operator': 'or',
+            'actions': ['kms:Decrypt', 'kms:ReEncryptFrom', 's3:GetObject']}])
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'] == [
+        dict(ALLOW_ALL),
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom', 's3:GetObject']),
+    ]
+
+
+def test_deny_permissions_leaves_a_conditional_deny_with_its_sid_alone(test):
+    # Someone else's Deny already uses the Sid. Rewriting it into the managed
+    # shape would drop its Condition and swap a VPC-scoped deny-all for a Deny
+    # on kms:Decrypt alone, opening up everything else it blocked.
+    resource = make_resource()
+    client = make_client(statements=[
+        dict(ALLOW_ALL),
+        {'Sid': DENY_SID,
+         'Effect': 'Deny',
+         'Action': ['*'],
+         'Resource': ['*'],
+         'Condition': {'StringNotEquals': {'aws:SourceVpc': 'vpc-0123456789abcdef0'}}},
+    ])
+
+    run_action(
+        test, {'type': 'deny-permissions', 'actions': ['kms:Decrypt']}, resource, client)
+
+    client.create_policy_version.assert_not_called()
+
+
+def test_deny_permissions_honours_a_custom_sid(test):
+    resource = make_resource()
+    client = make_client()
+
+    run_action(
+        test,
+        {'type': 'deny-permissions', 'actions': ['kms:Decrypt'], 'sid': 'MyDeny'},
+        resource, client)
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'][-1] == deny_stmt(['kms:Decrypt'], sid='MyDeny')
+
+
+def test_deny_permissions_accepts_a_bare_statement_object(test):
+    # A policy document may carry Statement as a single object, not an array.
+    resource = make_resource()
+    client = make_client(statements=dict(ALLOW_ALL))
+
+    run_action(
+        test, {'type': 'deny-permissions', 'actions': ['kms:Decrypt']}, resource, client)
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'] == [dict(ALLOW_ALL), deny_stmt(['kms:Decrypt'])]
+
+
+def test_deny_permissions_skips_a_policy_deleted_mid_run(test):
+    resource = make_resource()
+    client = make_client()
+    client.get_policy.side_effect = ClientError(
+        {'Error': {'Code': 'NoSuchEntity', 'Message': 'gone'}}, 'GetPolicy')
+
+    run_action(
+        test, {'type': 'deny-permissions', 'actions': ['kms:Decrypt']}, resource, client)
+
+    client.create_policy_version.assert_not_called()
+
+
+def test_deny_permissions_except_resources_writes_not_resource(test):
+    resource = make_resource()
+    client = make_client()
+
+    run_action(
+        test,
+        {'type': 'deny-permissions',
+         'actions': ['kms:Decrypt'],
+         'except-resources': [KEY_ARN]},
+        resource, client)
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'][-1] == deny_stmt(
+        ['kms:Decrypt'], NotResource=[KEY_ARN])
+
+
+def test_deny_permissions_does_not_prune_for_a_size_limit(test):
+    # LimitExceeded is the only limit error IAM has, so it also covers
+    # PolicySize. Pruning cannot help there, and the retry would fail the
+    # same way, so a rollback point would be spent for nothing.
+    resource = make_resource()
+    client = make_client(version_count=5)
+    client.create_policy_version.side_effect = LimitExceeded(
+        'Cannot exceed quota for PolicySize: 6144')
+
+    with pytest.raises(LimitExceeded):
+        run_action(
+            test, {'type': 'deny-permissions', 'actions': ['kms:Decrypt']},
+            resource, client)
+
+    client.delete_policy_version.assert_not_called()
+
+
+def test_deny_permissions_matched_ignores_evaluations_that_are_not_allowed(test, caplog):
+    # An implicit deny is silence another policy can speak over. Making it
+    # explicit here would override all of them, so it is dropped and said out
+    # loud rather than written into the statement.
+    resource = make_resource()
+    resource['c7n:perm-matches'] = [
+        {'EvalActionName': 'kms:Decrypt', 'EvalDecision': 'allowed'},
+        {'EvalActionName': 'iam:PassRole', 'EvalDecision': 'implicitDeny'},
+    ]
+    client = make_client()
+
+    with caplog.at_level(logging.WARNING):
+        run_action(
+            test,
+            {'type': 'deny-permissions', 'actions': 'matched'},
+            resource, client,
+            filters=[{
+                'type': 'check-permissions',
+                'match': 'allowed',
+                'match-operator': 'or',
+                'actions': ['kms:Decrypt', 'iam:PassRole']}])
+
+    document = json.loads(client.create_policy_version.call_args.kwargs['PolicyDocument'])
+    assert document['Statement'][-1]['Action'] == ['kms:Decrypt']
+    assert "Not denying already-denied actions" in caplog.text
+    assert "'iam:PassRole'" in caplog.text
+
+
+def test_deny_permissions_rejects_both_resource_forms(test):
+    # IAM returns InvalidInput for a statement carrying Resource and
+    # NotResource, so this has to fail at policy load instead.
+    with pytest.raises(PolicyValidationError, match='cannot set both resources'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'actions': [{
+                'type': 'deny-permissions',
+                'actions': ['kms:Decrypt'],
+                'resources': ['*'],
+                'except-resources': [KEY_ARN]}]},
+            validate=True)
+
+
+def test_deny_permissions_rejects_excepting_every_resource(test):
+    # NotResource ['*'] excludes everything, so the Deny matches nothing and
+    # silently replaces a statement that did deny something.
+    with pytest.raises(PolicyValidationError, match='except-resources cannot contain'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'actions': [{
+                'type': 'deny-permissions',
+                'actions': ['kms:Decrypt'],
+                'except-resources': ['*']}]},
+            validate=True)
+
+
+def test_deny_permissions_rejects_a_malformed_action_name(test):
+    # IAM answers MalformedPolicyDocument, which process() re-raises after the
+    # loop, so one config typo would take down the whole run.
+    for action in ('*:*', 'Decrypt', '', 'kms:Decrypt:extra', ':Decrypt'):
+        with pytest.raises(
+                PolicyValidationError, match=r'neither \* nor service:Action'):
+            test.load_policy({
+                'name': 'iam-policy-deny',
+                'resource': 'aws.iam-policy',
+                'actions': [{'type': 'deny-permissions', 'actions': [action]}]},
+                validate=True)
+
+
+def test_deny_permissions_allows_a_bare_star_action(test):
+    # A bare * is legal IAM, unlike *:* - validation must not confuse them.
+    test.load_policy({
+        'name': 'iam-policy-deny',
+        'resource': 'aws.iam-policy',
+        'actions': [{'type': 'deny-permissions', 'actions': ['*']}]},
+        validate=True)
+
+
+def test_deny_permissions_matched_requires_check_permissions(test):
+    with pytest.raises(PolicyValidationError, match='requires a check-permissions filter'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'actions': [{'type': 'deny-permissions', 'actions': 'matched'}]},
+            validate=True)
+
+
+def test_deny_permissions_matched_requires_match_allowed(test):
+    # match: denied annotates only actions the simulator already denies, every
+    # one of which get_deny_actions drops. The policy would run and write
+    # nothing, so say so at load instead.
+    with pytest.raises(
+            PolicyValidationError, match='requires check-permissions match: allowed'):
+        test.load_policy({
+            'name': 'iam-policy-deny',
+            'resource': 'aws.iam-policy',
+            'filters': [{
+                'type': 'check-permissions',
+                'match': 'denied',
+                'actions': ['kms:Decrypt']}],
+            'actions': [{'type': 'deny-permissions', 'actions': 'matched'}]},
+            validate=True)
+
+
+def test_deny_permissions_permissions(test):
+    p = test.load_policy({
+        'name': 'iam-policy-deny',
+        'resource': 'aws.iam-policy',
+        'actions': [{'type': 'deny-permissions', 'actions': ['kms:Decrypt']}]})
+    assert set(p.resource_manager.actions[0].get_permissions()) == {
+        'iam:GetPolicy',
+        'iam:GetPolicyVersion',
+        'iam:ListPolicyVersions',
+        'iam:CreatePolicyVersion',
+        'iam:DeletePolicyVersion',
+    }
+
+
+@terraform('iam_policy_deny_permissions')
+def test_iam_policy_deny_permissions(test, iam_policy_deny_permissions):
+    policy_arn = iam_policy_deny_permissions['aws_iam_policy.wildcard.arn']
+    policy_name = iam_policy_deny_permissions['aws_iam_policy.wildcard.name']
+
+    session_factory = test.replay_flight_data('iam_policy_deny_permissions')
+    client = session_factory().client('iam')
+
+    # Placebo stores responses and replays them whatever the request was, so
+    # the recorded post-state below passes no matter what document the action
+    # sent. Hook the request to see what it actually wrote. It has to be
+    # before-parameter-build: placebo answers before-call itself, and botocore
+    # stops at the first handler that returns a response.
+    sent = []
+    local_session(session_factory).events.register(
+        'before-parameter-build.iam.CreatePolicyVersion',
+        lambda params, **kw: sent.append(json.loads(params['PolicyDocument'])))
+
+    p = test.load_policy({
+        'name': 'iam-policy-deny-permissions',
+        'resource': 'aws.iam-policy',
+        'filters': [
+            # narrow before check-permissions so the simulator runs once
+            {'type': 'value', 'key': 'PolicyName', 'value': policy_name},
+            {'type': 'check-permissions',
+             'match': 'allowed',
+             'match-operator': 'or',
+             'actions': ['kms:Decrypt', 'kms:ReEncryptFrom']}],
+        'actions': [{'type': 'deny-permissions', 'actions': 'matched'}]},
+        session_factory=session_factory)
+
+    resources = p.run()
+
+    # The document grants kms:Decrypt through Action "*" without naming it,
+    # which is why check-permissions matches and a name-based removal would not.
+    assert len(resources) == 1
+    assert resources[0]['Arn'] == policy_arn
+
+    default_version = client.get_policy(
+        PolicyArn=policy_arn)['Policy']['DefaultVersionId']
+    document = client.get_policy_version(
+        PolicyArn=policy_arn,
+        VersionId=default_version)['PolicyVersion']['Document']
+
+    assert [s for s in document['Statement'] if s.get('Sid') == DENY_SID] == [
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom'])]
+    # the original grant is left in place; the Deny is what neutralises it
+    assert {'Sid': 'AllowAll', 'Effect': 'Allow',
+            'Action': '*', 'Resource': '*'} in document['Statement']
+
+    # and the document c7n actually put on the wire matches the recording
+    assert len(sent) == 1
+    assert [s for s in sent[0]['Statement'] if s.get('Sid') == DENY_SID] == [
+        deny_stmt(['kms:Decrypt', 'kms:ReEncryptFrom'])]
 
 
 class IamGroupTests(BaseTest):
