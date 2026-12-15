@@ -104,21 +104,22 @@ class RecommenderFilter(Filter):
         return recommends
 
     def match_resources(self, recommends, resources):
-        # A resource can match several recommendations; return it once, with
-        # all of them in its annotation.
-        results = {}
         rec_query = jmespath.compile('content.operationGroups[].operations[].resource')
-        for r in recommends:
-            rids = set(rec_query.search(r) or [])
-            for rid in list(rids):
-                # some resource operations are about creating new resources, ie snapshot disk
-                # before delete, remove those to focus on extant resources.
-                if "$" in rid:
-                    rids.remove(rid)
-            for m in self.match_ids(rids, resources):
-                m.setdefault(self.annotation_key, []).append(r)
-                results.setdefault(id(m), m)
-        return list(results.values())
+        # Some resource operations are about creating new resources, ie snapshot disk
+        # before delete; leave those out to focus on extant resources.
+        rec_ids = [
+            (rec, {rid for rid in rec_query.search(rec) or [] if "$" not in rid})
+            for rec in recommends
+        ]
+        # A resource can match several recommendations; return it once, with all of
+        # them in its annotation.
+        results = []
+        for resource in resources:
+            matched = [rec for rec, rids in rec_ids if any(self.match_ids(rids, [resource]))]
+            if matched:
+                resource.setdefault(self.annotation_key, []).extend(matched)
+                results.append(resource)
+        return results
 
     def match_ids(self, rids, resources):
         # Recommendation resources are full resource names, ie.
