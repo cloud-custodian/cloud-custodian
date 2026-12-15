@@ -1,16 +1,46 @@
 {
-  "status_code": 200,
-  "data": {
-    "BackupVaultList": [],
-    "ResponseMetadata": {
-      "RequestId": "12345678-1234-1234-1234-123456789016",
-      "HTTPStatusCode": 200,
-      "HTTPHeaders": {
-        "content-type": "application/x-amz-json-1.1",
-        "date": "Mon, 15 Jan 2024 10:30:03 GMT",
-        "x-amzn-requestid": "12345678-1234-1234-1234-123456789016"
-      },
-      "RetryAttempts": 0
+    "status_code": 200,
+    "data": {
+        "ResponseMetadata": {},
+        "BackupVaultList": [
+            {
+                "BackupVaultName": "Default",
+                "BackupVaultArn": "arn:aws:backup:us-east-1:644160558196:backup-vault:Default",
+                "VaultType": "BACKUP_VAULT",
+                "CreationDate": {
+                    "__class__": "datetime",
+                    "year": 2025,
+                    "month": 11,
+                    "day": 6,
+                    "hour": 10,
+                    "minute": 33,
+                    "second": 5,
+                    "microsecond": 516000
+                },
+                "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+                "CreatorRequestId": "Default",
+                "NumberOfRecoveryPoints": 2,
+                "Locked": false
+            },
+            {
+                "BackupVaultName": "aws/efs/automatic-backup-vault",
+                "BackupVaultArn": "arn:aws:backup:us-east-1:644160558196:backup-vault:aws/efs/automatic-backup-vault",
+                "VaultType": "BACKUP_VAULT",
+                "CreationDate": {
+                    "__class__": "datetime",
+                    "year": 2025,
+                    "month": 12,
+                    "day": 11,
+                    "hour": 13,
+                    "minute": 43,
+                    "second": 29,
+                    "microsecond": 359000
+                },
+                "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+                "CreatorRequestId": "aws/efs/automatic-backup-644160558196-us-east-1",
+                "NumberOfRecoveryPoints": 35,
+                "Locked": false
+            }
+        ]
     }
-  }
 }

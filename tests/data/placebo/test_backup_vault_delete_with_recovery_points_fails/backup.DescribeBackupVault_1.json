@@ -1,0 +1,23 @@
+{
+    "status_code": 200,
+    "data": {
+        "ResponseMetadata": {},
+        "BackupVaultName": "Default",
+        "BackupVaultArn": "arn:aws:backup:us-east-1:644160558196:backup-vault:Default",
+        "VaultType": "BACKUP_VAULT",
+        "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+        "CreationDate": {
+            "__class__": "datetime",
+            "year": 2025,
+            "month": 11,
+            "day": 6,
+            "hour": 10,
+            "minute": 33,
+            "second": 5,
+            "microsecond": 516000
+        },
+        "CreatorRequestId": "Default",
+        "NumberOfRecoveryPoints": 2,
+        "Locked": false
+    }
+}
