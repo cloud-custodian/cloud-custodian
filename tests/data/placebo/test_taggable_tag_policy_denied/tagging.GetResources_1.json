@@ -1,0 +1,48 @@
+{
+    "status_code": 200,
+    "data": {
+        "PaginationToken": "page-2-token",
+        "ResourceTagMappingList": [
+            {
+                "ResourceARN": "arn:aws:ec2:us-east-1:644160558196:security-group/sg-0a1b2c3d4e5f60001",
+                "Tags": [
+                    {
+                        "Key": "App",
+                        "Value": "Inventory"
+                    },
+                    {
+                        "Key": "Owner",
+                        "Value": "platform"
+                    }
+                ],
+                "ComplianceDetails": {
+                    "NoncompliantKeys": [],
+                    "KeysWithNoncompliantValues": [],
+                    "MissingTagKeys": [
+                        "Env"
+                    ],
+                    "ComplianceStatus": false
+                }
+            },
+            {
+                "ResourceARN": "arn:aws:ec2:us-east-1:644160558196:instance/i-0a1b2c3d4e5f60002",
+                "Tags": [
+                    {
+                        "Key": "App",
+                        "Value": "Inventory"
+                    }
+                ],
+                "ComplianceDetails": {
+                    "NoncompliantKeys": [],
+                    "KeysWithNoncompliantValues": [],
+                    "MissingTagKeys": [
+                        "Owner",
+                        "Env"
+                    ],
+                    "ComplianceStatus": false
+                }
+            }
+        ],
+        "ResponseMetadata": {}
+    }
+}

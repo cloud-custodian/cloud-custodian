@@ -7,7 +7,7 @@ import boto3
 import pytest
 from botocore.stub import Stubber
 
-from c7n.exceptions import PolicyValidationError
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 
 from .zpill import ACCOUNT_ID
 
@@ -124,8 +124,41 @@ def test_taggable_retries_throttled_arn_lookups(test):
 def test_taggable_permissions(test):
     policy = taggable_policy(test, [
         {"non_compliant": True}, {"resource_types": ["ec2:instance"]}])
-    assert policy.resource_manager.get_permissions() == ("tag:GetResources",)
+    assert policy.resource_manager.get_permissions() == (
+        "tag:GetResources", "organizations:DescribeEffectivePolicy")
+    assert policy.get_permissions() == {
+        "tag:GetResources", "organizations:DescribeEffectivePolicy"}
+
+    # the tag policy check only runs for non_compliant queries
+    policy = taggable_policy(test, [{"resource_types": ["ec2:instance"]}])
     assert policy.get_permissions() == {"tag:GetResources"}
+
+
+@pytest.mark.parametrize("flight_data, code", [
+    ("test_taggable_no_tag_policy", "EffectivePolicyNotFoundException"),
+    ("test_taggable_no_organization", "AWSOrganizationsNotInUseException"),
+])
+def test_taggable_non_compliant_needs_tag_policy(test, flight_data, code):
+    # Without a tag policy the query would return nothing, which looks like
+    # full compliance, so the policy fails instead.
+    factory = test.replay_flight_data(flight_data)
+    policy = taggable_policy(
+        test, [{"non_compliant": True}],
+        session_factory=factory, config={"account_id": ACCOUNT_ID})
+    with pytest.raises(PolicyExecutionError) as excinfo:
+        policy.run()
+    assert str(excinfo.value) == (
+        "taggable: non_compliant needs an AWS Organizations tag policy that "
+        "applies to account %s, and none applies (%s)" % (ACCOUNT_ID, code))
+
+
+def test_taggable_tag_policy_check_denied(test, caplog):
+    factory = test.replay_flight_data("test_taggable_tag_policy_denied")
+    policy = taggable_policy(
+        test, [{"non_compliant": True}],
+        session_factory=factory, config={"account_id": ACCOUNT_ID})
+    assert len(policy.run()) == 3
+    assert "without organizations:DescribeEffectivePolicy" in caplog.text
 
 
 def test_taggable_passes_query_to_api(test):

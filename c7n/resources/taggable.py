@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """An abstract resource for any AWS resource that the tagging API can see."""
 
+from botocore.exceptions import ClientError
 from jsonschema import Draft7Validator
 
 from c7n import query
-from c7n.exceptions import PolicyValidationError
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.manager import resources
 from c7n.utils import chunks, local_session
 
@@ -60,7 +61,37 @@ class DescribeTaggable(query.DescribeSource):
         return local_session(self.manager.session_factory).client(
             "resourcegroupstaggingapi", region_name=self.manager.config.region)
 
+    def check_tag_policy(self):
+        """Fail when no tag policy applies to the account.
+
+        Without a tag policy, a non_compliant query finds nothing, and the
+        empty result looks like every resource complies.
+        """
+        client = local_session(self.manager.session_factory).client("organizations")
+        try:
+            self.manager.retry(
+                client.describe_effective_policy, PolicyType="TAG_POLICY")
+        except ClientError as e:
+            code = e.response["Error"]["Code"]
+            if code in (
+                    "EffectivePolicyNotFoundException",
+                    "AWSOrganizationsNotInUseException"):
+                raise PolicyExecutionError(
+                    "%s: non_compliant needs an AWS Organizations tag policy that "
+                    "applies to account %s, and none applies (%s)" % (
+                        self.manager.data["name"],
+                        self.manager.config.account_id, code))
+            if code != "AccessDeniedException":
+                raise
+            self.manager.log.warning(
+                "%s: cannot check for a tag policy on account %s without "
+                "organizations:DescribeEffectivePolicy. If no tag policy applies, "
+                "non_compliant returns no resources." % (
+                    self.manager.data["name"], self.manager.config.account_id))
+
     def resources(self, query_params):
+        if query_params.get("non_compliant"):
+            self.check_tag_policy()
         paginator = self.get_client().get_paginator("get_resources")
         paginator.PAGE_ITERATOR_CLS = query.RetryPageIterator
         results = paginator.paginate(**self.get_tagging_params(query_params))
@@ -100,6 +131,25 @@ class Taggable(query.QueryResourceManager):
 
     Each key can appear once. An empty block, ``query: []``, returns every
     tagged resource in the region.
+
+    **Prerequisites for non_compliant**
+
+    ``non_compliant`` reports against AWS Organizations tag policies. Before
+    you use it:
+
+    1. Make sure the account is a member of an organization.
+    2. Enable tag policies in AWS Organizations.
+    3. Attach a tag policy that applies to the account. Reporting mode is
+       enough. The policy does not need to enforce anything.
+
+    When ``non_compliant`` is set, Custodian checks for a tag policy first.
+    If no tag policy applies to the account, the policy fails with an error.
+    Without the check, the query returns no resources, which looks like full
+    compliance. The check needs ``organizations:DescribeEffectivePolicy``.
+    Without that permission, Custodian logs a warning and runs the query.
+
+    AWS evaluates only the tag keys that the tag policy defines. It does not
+    report a resource with no tags at all as noncompliant.
 
     Each result is a tagging API record: ``ResourceARN``, ``Tags`` and,
     with ``non_compliant``, ``ComplianceDetails``. Custodian filters work
@@ -152,6 +202,9 @@ class Taggable(query.QueryResourceManager):
     permissions = ("tag:GetResources",)
 
     def get_permissions(self):
+        params = self.source.get_query_params(None)
+        if params.get("non_compliant"):
+            return self.permissions + ("organizations:DescribeEffectivePolicy",)
         return self.permissions
 
     def validate(self):

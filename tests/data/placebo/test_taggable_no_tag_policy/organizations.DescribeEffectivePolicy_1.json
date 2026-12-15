@@ -1,0 +1,10 @@
+{
+    "status_code": 400,
+    "data": {
+        "Error": {
+            "Code": "EffectivePolicyNotFoundException",
+            "Message": "The account doesn't have an effective policy of this type."
+        },
+        "ResponseMetadata": {}
+    }
+}
