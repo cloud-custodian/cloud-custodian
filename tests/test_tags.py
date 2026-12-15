@@ -1055,3 +1055,144 @@ class ResourceGoneTest(BaseTest):
         universal_retry(method, ["arn:abc"])
         method.assert_called_once()
         sleep.assert_not_called()
+
+
+class UniversalRetryErrorTest(BaseTest):
+    """How the resource groups tagging api's per resource failures are
+    retried and reported, across attempts and across batches.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.sleep = MagicMock()
+        self.patch(time, "sleep", self.sleep)
+
+    def tagging_method(self, *responses):
+        method = MagicMock(side_effect=list(responses))
+        method.__name__ = 'tag_resources'
+        return method
+
+    def failed(self, **codes):
+        return {"FailedResourcesMap": {
+            arn: {"ErrorCode": code, "ErrorMessage": "msg", "StatusCode": 400}
+            for arn, code in codes.items()}}
+
+    def test_retries_each_service_throttle_code(self):
+        for code in tagmod.THROTTLE_ERROR_CODES:
+            with self.subTest(code=code):
+                method = self.tagging_method(self.failed(abc=code), {"Result": 1})
+                self.assertEqual(universal_retry(method, ["abc", "def"]), {"Result": 1})
+                self.assertEqual(
+                    method.call_args_list,
+                    [call(ResourceARNList=["abc", "def"]), call(ResourceARNList=["abc"])])
+
+    def test_limit_exceeded_is_not_retried(self):
+        # some services report a tag quota as LimitExceededException
+        method = self.tagging_method(self.failed(abc="LimitExceededException"))
+        with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
+            universal_retry(method, ["abc"])
+        self.assertEqual(list(ctx.exception.errors), ["abc"])
+        method.assert_called_once()
+        self.sleep.assert_not_called()
+
+    def test_hard_error_still_retries_throttled_batch_mates(self):
+        method = self.tagging_method(
+            self.failed(abc="AccessDeniedException", ghi="Throttling"),
+            {"Result": 1})
+        with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
+            universal_retry(method, ["abc", "def", "ghi"])
+        self.assertEqual(
+            method.call_args_list,
+            [call(ResourceARNList=["abc", "def", "ghi"]), call(ResourceARNList=["ghi"])])
+        self.assertEqual(list(ctx.exception.errors), ["abc"])
+
+    def test_errors_collected_across_attempts(self):
+        method = self.tagging_method(
+            self.failed(abc="AccessDeniedException", ghi="RequestLimitExceeded"),
+            self.failed(ghi="InvalidParameterException"))
+        with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
+            universal_retry(method, ["abc", "ghi"])
+        self.assertEqual(
+            {arn: e["ErrorCode"] for arn, e in ctx.exception.errors.items()},
+            {"abc": "AccessDeniedException", "ghi": "InvalidParameterException"})
+
+    def test_throttle_exhaustion_reports_throttled_arns(self):
+        method = self.tagging_method(*[self.failed(abc="Throttling")] * 6)
+        with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
+            universal_retry(method, ["abc", "def"])
+        self.assertEqual(method.call_count, 6)
+        self.assertEqual(self.sleep.call_count, 5)
+        self.assertEqual(
+            {arn: e["ErrorCode"] for arn, e in ctx.exception.errors.items()},
+            {"abc": "Throttling"})
+
+    def test_error_shape(self):
+        method = self.tagging_method(self.failed(
+            abc="AccessDeniedException", def_="AccessDeniedException",
+            ghi="InvalidParameterException"))
+        with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
+            universal_retry(method, ["abc", "def_", "ghi"])
+        e = ctx.exception
+        # c7n-org reads e.response['Error'] from any ClientError, the tagging
+        # api has no single error code for the call so this must not be one.
+        self.assertNotIsInstance(e, ClientError)
+        self.assertIsInstance(e, PolicyExecutionError)
+        self.assertEqual(e.operation_name, 'tag_resources')
+        self.assertEqual(e.errors["ghi"]["ErrorMessage"], "msg")
+        self.assertEqual(
+            str(e),
+            "tag_resources failed for 3 resources "
+            "(AccessDeniedException: 2, InvalidParameterException: 1) "
+            "AccessDeniedException: abc, def_; InvalidParameterException: ghi")
+
+    def run_batches(self, process_resource_set, resources, batch_size=1):
+        from c7n.executor import MainThreadExecutor
+        tagmod._common_tag_processer(
+            MainThreadExecutor, batch_size, 1, None, process_resource_set,
+            'id', resources, {'Env': 'Dev'}, MagicMock())
+
+    def test_batch_errors_are_merged(self):
+        def process_resource_set(client, resource_set, tags):
+            raise tagmod.ResourceGroupTagError(
+                'tag_resources',
+                {r: {"ErrorCode": "AccessDeniedException"} for r in resource_set})
+
+        with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
+            self.run_batches(process_resource_set, ["abc", "def", "ghi"])
+        self.assertEqual(sorted(ctx.exception.errors), ["abc", "def", "ghi"])
+        self.assertEqual(ctx.exception.operation_name, 'tag_resources')
+
+    def test_unexpected_error_takes_precedence(self):
+        boom = ClientError({'Error': {'Code': 'AccessDenied', 'Message': ''}}, 'TagResources')
+
+        def process_resource_set(client, resource_set, tags):
+            if resource_set == ["def"]:
+                raise boom
+            raise tagmod.ResourceGroupTagError(
+                'tag_resources', {resource_set[0]: {"ErrorCode": "Other"}})
+
+        with self.assertRaises(ClientError) as ctx:
+            self.run_batches(process_resource_set, ["abc", "def", "ghi"])
+        self.assertIs(ctx.exception, boom)
+
+    def test_universal_tag_action_reports_every_batch(self):
+        p = self.load_policy({
+            'name': 'tag-directories',
+            'resource': 'aws.cloud-directory',
+            'actions': [{'type': 'tag', 'key': 'Env', 'value': 'Dev'}]})
+        arns = ["arn:aws:clouddirectory:us-east-1:123456789012:directory/%s" % i
+                for i in "abcde"]
+        client = MagicMock()
+        client.tag_resources.__name__ = 'tag_resources'
+        client.tag_resources.side_effect = [
+            self.failed(**{arns[0]: "AccessDeniedException"}),
+            {},
+            self.failed(**{arns[4]: "InvalidParameterException"})]
+        action = p.resource_manager.actions[0]
+        action.batch_size = 2
+        self.patch(action, 'get_client', lambda: client)
+
+        with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
+            action.process([{'DirectoryArn': arn} for arn in arns])
+        self.assertEqual(client.tag_resources.call_count, 3)
+        self.assertEqual(sorted(ctx.exception.errors), [arns[0], arns[4]])
