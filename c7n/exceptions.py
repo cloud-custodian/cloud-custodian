@@ -58,12 +58,13 @@ class ResourceLimitExceeded(PolicyExecutionError):
 
 
 class ResourceGroupTagError(PolicyExecutionError):
-    """The resource groups tagging api failed to modify some resources.
+    """The Resource Groups Tagging API failed to change some resources.
 
-    The tagging api reports per resource failures within a successful
-    response, so this is deliberately not a botocore ClientError: there is
-    no single error code for the call. ``errors`` maps each failed resource
-    arn to its FailedResourcesMap entry (ErrorCode, ErrorMessage, StatusCode).
+    The tagging API reports each failed resource inside a successful
+    response, so the call has no single error code. For that reason this
+    class is not a botocore ClientError. ``errors`` maps each failed
+    resource ARN to its FailedResourcesMap entry (ErrorCode, ErrorMessage,
+    StatusCode).
     """
 
     def __init__(self, operation_name, errors):
@@ -73,13 +74,18 @@ class ResourceGroupTagError(PolicyExecutionError):
 
     @staticmethod
     def format_message(operation_name, errors):
-        by_code = {}
+        codes = {}
+        groups = {}
         for arn, error in sorted(errors.items()):
-            by_code.setdefault(error.get('ErrorCode', 'Unknown'), []).append(arn)
-        summary = ", ".join(
-            "%s: %d" % (code, len(arns)) for code, arns in sorted(by_code.items()))
+            code = error.get('ErrorCode', 'Unknown')
+            codes[code] = codes.get(code, 0) + 1
+            groups.setdefault((code, error.get('ErrorMessage', '')), []).append(arn)
+        summary = ", ".join("%s: %d" % item for item in sorted(codes.items()))
+        # Some codes mean little without the message, so show the message
+        # once for each group.
         detail = "; ".join(
-            "%s: %s" % (code, ", ".join(arns)) for code, arns in sorted(by_code.items()))
+            "%s%s: %s" % (code, message and " (%s)" % message, ", ".join(arns))
+            for (code, message), arns in sorted(groups.items()))
         return "%s failed for %d resources (%s) %s" % (
             operation_name, len(errors), summary, detail)
 

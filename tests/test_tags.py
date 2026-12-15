@@ -1058,8 +1058,8 @@ class ResourceGoneTest(BaseTest):
 
 
 class UniversalRetryErrorTest(BaseTest):
-    """How the resource groups tagging api's per resource failures are
-    retried and reported, across attempts and across batches.
+    """Test how universal_retry and the batch processor retry and report
+    the failures for each resource from the Resource Groups Tagging API.
     """
 
     def setUp(self):
@@ -1078,7 +1078,9 @@ class UniversalRetryErrorTest(BaseTest):
             for arn, code in codes.items()}}
 
     def test_retries_each_service_throttle_code(self):
-        for code in tagmod.THROTTLE_ERROR_CODES:
+        for code in (
+                'ThrottlingException', 'Throttling', 'RequestLimitExceeded',
+                'TooManyRequestsException'):
             with self.subTest(code=code):
                 method = self.tagging_method(self.failed(abc=code), {"Result": 1})
                 self.assertEqual(universal_retry(method, ["abc", "def"]), {"Result": 1})
@@ -1087,7 +1089,7 @@ class UniversalRetryErrorTest(BaseTest):
                     [call(ResourceARNList=["abc", "def"]), call(ResourceARNList=["abc"])])
 
     def test_limit_exceeded_is_not_retried(self):
-        # some services report a tag quota as LimitExceededException
+        # Some services report a tag quota as LimitExceededException.
         method = self.tagging_method(self.failed(abc="LimitExceededException"))
         with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
             universal_retry(method, ["abc"])
@@ -1127,23 +1129,33 @@ class UniversalRetryErrorTest(BaseTest):
             {"abc": "Throttling"})
 
     def test_error_shape(self):
-        method = self.tagging_method(self.failed(
-            abc="AccessDeniedException", def_="AccessDeniedException",
-            ghi="InvalidParameterException"))
+        def failure(code, message):
+            return {"ErrorCode": code, "ErrorMessage": message, "StatusCode": 400}
+
+        method = self.tagging_method({"FailedResourcesMap": {
+            "abc": failure("AccessDeniedException", "denied"),
+            "def": failure("AccessDeniedException", "denied"),
+            "ghi": failure("InvalidParameterException", "bad arn"),
+            "jkl": failure("InvalidParameterException", "unsupported type"),
+            "mno": {"ErrorCode": "InternalServiceException"}}})
         with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
-            universal_retry(method, ["abc", "def_", "ghi"])
+            universal_retry(method, ["abc", "def", "ghi", "jkl", "mno"])
         e = ctx.exception
-        # c7n-org reads e.response['Error'] from any ClientError, the tagging
-        # api has no single error code for the call so this must not be one.
+        # c7n-org reads e.response['Error'] from any ClientError. The tagging
+        # API has no single error code for the call, so this is not one.
         self.assertNotIsInstance(e, ClientError)
         self.assertIsInstance(e, PolicyExecutionError)
         self.assertEqual(e.operation_name, 'tag_resources')
-        self.assertEqual(e.errors["ghi"]["ErrorMessage"], "msg")
+        self.assertEqual(e.errors["ghi"]["ErrorMessage"], "bad arn")
         self.assertEqual(
             str(e),
-            "tag_resources failed for 3 resources "
-            "(AccessDeniedException: 2, InvalidParameterException: 1) "
-            "AccessDeniedException: abc, def_; InvalidParameterException: ghi")
+            "tag_resources failed for 5 resources "
+            "(AccessDeniedException: 2, InternalServiceException: 1, "
+            "InvalidParameterException: 2) "
+            "AccessDeniedException (denied): abc, def; "
+            "InternalServiceException: mno; "
+            "InvalidParameterException (bad arn): ghi; "
+            "InvalidParameterException (unsupported type): jkl")
 
     def run_batches(self, process_resource_set, resources, batch_size=1):
         from c7n.executor import MainThreadExecutor
@@ -1194,5 +1206,36 @@ class UniversalRetryErrorTest(BaseTest):
 
         with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
             action.process([{'DirectoryArn': arn} for arn in arns])
-        self.assertEqual(client.tag_resources.call_count, 3)
+        self.assertEqual(
+            client.tag_resources.call_args_list,
+            [call(ResourceARNList=arns[:2], Tags={'Env': 'Dev'}),
+             call(ResourceARNList=arns[2:4], Tags={'Env': 'Dev'}),
+             call(ResourceARNList=arns[4:], Tags={'Env': 'Dev'})])
         self.assertEqual(sorted(ctx.exception.errors), [arns[0], arns[4]])
+
+    def test_universal_tag_action_reports_every_tag_group(self):
+        # Dynamic tag values split the resources into one group for each value.
+        p = self.load_policy({
+            'name': 'tag-databases',
+            'resource': 'aws.rds',
+            'actions': [{'type': 'tag', 'tags': {
+                'Eng': {'type': 'resource', 'key': 'Engine'}}}]})
+        resources = [
+            {'DBInstanceIdentifier': name, 'DBInstanceArn': 'arn:%s' % name,
+             'Engine': engine}
+            for name, engine in (('a', 'postgres'), ('b', 'mysql'), ('c', 'aurora'))]
+        client = MagicMock()
+        client.tag_resources.__name__ = 'tag_resources'
+        client.tag_resources.side_effect = lambda ResourceARNList, Tags: (
+            {} if ResourceARNList == ['arn:b'] else
+            self.failed(**{ResourceARNList[0]: "AccessDeniedException"}))
+        action = p.resource_manager.actions[0]
+        self.patch(action, 'get_client', lambda: client)
+
+        with self.assertRaises(tagmod.ResourceGroupTagError) as ctx:
+            action.process(resources)
+        self.assertEqual(
+            sorted(c.kwargs['ResourceARNList'][0]
+                   for c in client.tag_resources.call_args_list),
+            ['arn:a', 'arn:b', 'arn:c'])
+        self.assertEqual(sorted(ctx.exception.errors), ['arn:a', 'arn:c'])
