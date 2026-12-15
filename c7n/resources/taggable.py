@@ -60,18 +60,19 @@ class DescribeTaggable(query.DescribeSource):
         return local_session(self.manager.session_factory).client(
             "resourcegroupstaggingapi", region_name=self.manager.config.region)
 
-    def resources(self, query):
+    def resources(self, query_params):
         paginator = self.get_client().get_paginator("get_resources")
-        results = paginator.paginate(**self.get_tagging_params(query))
+        paginator.PAGE_ITERATOR_CLS = query.RetryPageIterator
+        results = paginator.paginate(**self.get_tagging_params(query_params))
         return results.build_full_result().get("ResourceTagMappingList", [])
 
     def get_resources(self, ids, cache=True):
         client = self.get_client()
         results = []
         for arns in chunks(ids, self.page_size):
-            results.extend(
-                client.get_resources(ResourceARNList=arns).get(
-                    "ResourceTagMappingList", []))
+            response = self.manager.retry(
+                client.get_resources, ResourceARNList=arns)
+            results.extend(response.get("ResourceTagMappingList", []))
         return results
 
     def augment(self, resources):
@@ -96,6 +97,9 @@ class Taggable(query.QueryResourceManager):
     - ``with_tags`` (list): return only resources with these tags. Each
       entry has a ``Key`` and an optional list of ``Values``. A resource
       matches an entry if it has the key with any of the values.
+
+    Each key can appear once. An empty block, ``query: []``, returns every
+    tagged resource in the region.
 
     Each result is a tagging API record: ``ResourceARN``, ``Tags`` and,
     with ``non_compliant``, ``ComplianceDetails``. Custodian filters work
@@ -155,6 +159,7 @@ class Taggable(query.QueryResourceManager):
             raise PolicyValidationError(
                 "%s: aws.taggable requires a query block, valid keys are %s" % (
                     self.data["name"], ", ".join(sorted(QUERY_SCHEMAS))))
+        seen = set()
         for item in self.data["query"]:
             if len(item) != 1 or next(iter(item)) not in QUERY_SCHEMAS:
                 raise PolicyValidationError(
@@ -162,6 +167,11 @@ class Taggable(query.QueryResourceManager):
                     "exactly one of %s" % (
                         self.data["name"], item, ", ".join(sorted(QUERY_SCHEMAS))))
             key, value = next(iter(item.items()))
+            if key in seen:
+                raise PolicyValidationError(
+                    "%s: aws.taggable query key %s appears more than once" % (
+                        self.data["name"], key))
+            seen.add(key)
             error = next(
                 Draft7Validator(QUERY_SCHEMAS[key]).iter_errors(value), None)
             if error is not None:

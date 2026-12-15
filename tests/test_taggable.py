@@ -1,8 +1,11 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import time
 from unittest.mock import MagicMock
 
+import boto3
 import pytest
+from botocore.stub import Stubber
 
 from c7n.exceptions import PolicyValidationError
 
@@ -26,6 +29,8 @@ def taggable_policy(test, query, **kw):
     ([{"resource_types": []}], "query resource_types"),
     ([{"with_tags": [{"Values": ["a"]}]}], "'Key' is a required property"),
     ([{"with_tags": [{"Key": "App", "Value": "a"}]}], "query with_tags"),
+    ([{"resource_types": ["ec2:instance"]}, {"resource_types": ["ec2:volume"]}],
+     "query key resource_types appears more than once"),
 ])
 def test_taggable_query_validation(test, query, message):
     with pytest.raises(PolicyValidationError) as excinfo:
@@ -68,6 +73,52 @@ def test_taggable_query_params_defaults(test):
     source = taggable_policy(test, [{"non_compliant": False}]).resource_manager.source
     assert source.get_tagging_params(source.get_query_params(None)) == {
         "ResourcesPerPage": 100}
+
+
+def test_taggable_empty_query(test):
+    # an empty query returns every tagged resource in the region
+    source = taggable_policy(test, []).resource_manager.source
+    assert source.get_tagging_params(source.get_query_params(None)) == {
+        "ResourcesPerPage": 100}
+
+
+def stubbed_tagging_client(test, source):
+    client = boto3.client(
+        "resourcegroupstaggingapi", region_name="us-east-1",
+        aws_access_key_id="x", aws_secret_access_key="x")
+    stubber = Stubber(client)
+    stubber.activate()
+    test.addCleanup(stubber.deactivate)
+    test.patch(source, "get_client", lambda: client)
+    test.patch(time, "sleep", MagicMock())
+    return stubber
+
+
+def test_taggable_retries_throttled_pages(test):
+    policy = taggable_policy(test, [])
+    stubber = stubbed_tagging_client(test, policy.resource_manager.source)
+    stubber.add_client_error("get_resources", "ThrottlingException")
+    stubber.add_response(
+        "get_resources",
+        {"ResourceTagMappingList": [{"ResourceARN": "arn:a", "Tags": []}]},
+        {"ResourcesPerPage": 100})
+
+    assert [r["ResourceARN"] for r in policy.run()] == ["arn:a"]
+    stubber.assert_no_pending_responses()
+
+
+def test_taggable_retries_throttled_arn_lookups(test):
+    policy = taggable_policy(test, [])
+    stubber = stubbed_tagging_client(test, policy.resource_manager.source)
+    stubber.add_client_error("get_resources", "RequestLimitExceeded")
+    stubber.add_response(
+        "get_resources",
+        {"ResourceTagMappingList": [{"ResourceARN": "arn:a", "Tags": []}]},
+        {"ResourceARNList": ["arn:a"]})
+
+    resources = policy.resource_manager.get_resources(["arn:a"])
+    assert [r["ResourceARN"] for r in resources] == ["arn:a"]
+    stubber.assert_no_pending_responses()
 
 
 def test_taggable_permissions(test):
