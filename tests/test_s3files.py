@@ -1,5 +1,13 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import time
+from unittest import mock
+
+import pytest
+from botocore.exceptions import ClientError
+
+from c7n.exceptions import PolicyExecutionError
+
 from .common import BaseTest
 
 
@@ -145,3 +153,94 @@ class S3FilesAccessPointTest(BaseTest):
         tags = client.list_tags_for_resource(
             resourceId=resources[0]['accessPointId'])['tags']
         self.assertIn({'key': 'Owner', 'value': 'c7n-test'}, tags)
+
+    def test_s3files_file_system_delete(self):
+        # the first DeleteFileSystem call is rejected while the mount
+        # target is still being deleted, and the action retries it.
+        self.patch(time, 'sleep', lambda delay: None)
+        session_factory = self.replay_flight_data('test_s3files_file_system_delete')
+        p = self.load_policy(
+            {'name': 's3files-delete',
+             'resource': 'aws.s3files-file-system',
+             'actions': [{'type': 'delete'}]},
+            session_factory=session_factory)
+        resources = p.run()
+        self.assertEqual(len(resources), 1)
+        self.assertEqual(resources[0]['fileSystemId'], 'fs-02d120d4ae6209b2d')
+
+    def test_s3files_file_system_delete_order_and_force(self):
+        p = self.load_policy(
+            {'name': 's3files-delete-force',
+             'resource': 'aws.s3files-file-system',
+             'actions': [{'type': 'delete', 'force': True}]})
+        client = mock.MagicMock()
+        client.get_paginator.side_effect = lambda op: mock.MagicMock(
+            paginate=mock.MagicMock(return_value=[{
+                'list_access_points': {'accessPoints': [{'accessPointId': 'fsap-1'}]},
+                'list_mount_targets': {'mountTargets': [{'mountTargetId': 'fsmt-1'}]},
+            }[op]]))
+        session = mock.MagicMock()
+        session.client.return_value = client
+        with mock.patch('c7n.resources.s3files.local_session', return_value=session):
+            p.resource_manager.actions[0].process([{'fileSystemId': 'fs-1'}])
+        client.delete_access_point.assert_called_once_with(accessPointId='fsap-1')
+        client.delete_mount_target.assert_called_once_with(mountTargetId='fsmt-1')
+        client.delete_file_system.assert_called_once_with(
+            fileSystemId='fs-1', forceDelete=True)
+        names = [c[0] for c in client.method_calls if c[0].startswith('delete_')]
+        self.assertEqual(
+            names, ['delete_access_point', 'delete_mount_target', 'delete_file_system'])
+
+    def test_s3files_file_system_delete_continues_after_failure(self):
+        # A failure on one file system is reported after the others are deleted.
+        p = self.load_policy(
+            {'name': 's3files-delete-batch',
+             'resource': 'aws.s3files-file-system',
+             'actions': [{'type': 'delete'}]})
+        client = mock.MagicMock()
+        client.exceptions.ResourceNotFoundException = type(
+            'ResourceNotFoundException', (ClientError,), {})
+        client.get_paginator.return_value.paginate.return_value = [{}]
+        client.delete_file_system.side_effect = [
+            ClientError(
+                {'Error': {'Code': 'ValidationException', 'Message': 'pending export'}},
+                'DeleteFileSystem'),
+            {},
+        ]
+        session = mock.MagicMock()
+        session.client.return_value = client
+        with mock.patch('c7n.resources.s3files.local_session', return_value=session):
+            with pytest.raises(PolicyExecutionError, match='fs-1'):
+                p.resource_manager.actions[0].process(
+                    [{'fileSystemId': 'fs-1'}, {'fileSystemId': 'fs-2'}])
+        self.assertEqual(
+            [c.kwargs['fileSystemId'] for c in client.delete_file_system.call_args_list],
+            ['fs-1', 'fs-2'])
+
+    def test_s3files_file_system_delete_already_gone(self):
+        # Access points, mount targets and file systems removed by someone else
+        # between listing and deleting are skipped without an error.
+        p = self.load_policy(
+            {'name': 's3files-delete-gone',
+             'resource': 'aws.s3files-file-system',
+             'actions': [{'type': 'delete'}]})
+        client = mock.MagicMock()
+        not_found = type('ResourceNotFoundException', (ClientError,), {})
+        client.exceptions.ResourceNotFoundException = not_found
+        client.get_paginator.side_effect = lambda op: mock.MagicMock(
+            paginate=mock.MagicMock(return_value=[{
+                'list_access_points': {'accessPoints': [{'accessPointId': 'fsap-1'}]},
+                'list_mount_targets': {'mountTargets': [{'mountTargetId': 'fsmt-1'}]},
+            }[op]]))
+        error = {'Error': {'Code': 'ResourceNotFoundException', 'Message': 'gone'}}
+        client.delete_access_point.side_effect = not_found(error, 'DeleteAccessPoint')
+        client.delete_mount_target.side_effect = not_found(error, 'DeleteMountTarget')
+        client.delete_file_system.side_effect = not_found(error, 'DeleteFileSystem')
+        session = mock.MagicMock()
+        session.client.return_value = client
+        with mock.patch('c7n.resources.s3files.local_session', return_value=session):
+            p.resource_manager.actions[0].process([{'fileSystemId': 'fs-1'}])
+        client.delete_access_point.assert_called_once_with(accessPointId='fsap-1')
+        client.delete_mount_target.assert_called_once_with(mountTargetId='fsmt-1')
+        client.delete_file_system.assert_called_once_with(
+            fileSystemId='fs-1', forceDelete=False)
