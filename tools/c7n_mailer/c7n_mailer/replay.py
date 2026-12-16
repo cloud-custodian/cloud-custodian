@@ -99,6 +99,9 @@ def setup_parser():
     parser = argparse.ArgumentParser("Test c7n-mailer templates and mail")
     parser.add_argument("-c", "--config", required=True)
     parser.add_argument(
+        "--debug", action="store_true", help="Enable debug logging (default level: INFO)"
+    )
+    parser.add_argument(
         "-d",
         "--dryrun",
         "--dry-run",
@@ -230,7 +233,8 @@ def main():
         default_templates.append(os.path.abspath(os.path.expanduser(os.path.expandvars(templates))))
 
     log_format = "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-    logging.basicConfig(level=logging.DEBUG, format=log_format)
+    log_level = logging.DEBUG if options.debug else logging.INFO
+    logging.basicConfig(level=log_level, format=log_format)
     logging.getLogger("botocore").setLevel(logging.WARNING)
 
     with open(options.config) as fh:
