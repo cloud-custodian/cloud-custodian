@@ -1,6 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 from argparse import Namespace
+from contextlib import closing
 from datetime import datetime, timedelta
 import os
 import pickle
@@ -115,6 +116,69 @@ def test_sqlkv_convert(tmp_path):
         assert fh.read(15) == b"SQLite format 3"
 
 
+def test_sqlkv_save_locked(tmp_path, caplog):
+    cache_path = tmp_path / "cache.db"
+    with cache.SqlKvCache(config.Bag(cache=cache_path, cache_period=60)) as kv:
+        kv.conn.execute("PRAGMA busy_timeout = 0")
+        with closing(sqlite3.connect(cache_path)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            kv.save("key", "value")
+            writer.rollback()
+
+        assert kv.get("key") is None
+        kv.save("key", "value")
+        assert kv.get("key") == "value"
+
+    assert len(caplog.messages) == 1
+    warning = caplog.messages[0]
+    assert warning.startswith("Failed to save resources to the cache: database is locked")
+    assert "--cache" in warning
+    assert "c7n-org" in warning
+
+
+def test_sqlkv_save_other_operational_error(tmp_path, caplog):
+    with cache.SqlKvCache(config.Bag(cache=tmp_path / "cache.db", cache_period=60)) as kv:
+        kv.conn.execute("DROP TABLE c7n_cache")
+        kv.save("key", "value")
+
+    assert caplog.messages == [
+        "Failed to save resources to the cache: no such table: c7n_cache"
+    ]
+
+
+@pytest.mark.parametrize(
+    "message, code, lock",
+    [
+        ("database is locked", None, True),
+        ("database table is locked: c7n_cache", None, True),
+        ("database schema is locked: main", None, True),
+        ("unknown database is locked", None, False),
+        ("another writer", "SQLITE_BUSY_SNAPSHOT", True),
+        ("another writer", "SQLITE_LOCKED_SHAREDCACHE", True),
+        ("database is locked", "SQLITE_ERROR", False),
+    ],
+)
+def test_sqlkv_save_lock_detection(tmp_path, caplog, monkeypatch, message, code, lock):
+    error = sqlite3.OperationalError(message)
+    if code is not None:
+        if not hasattr(sqlite3, code):
+            pytest.skip("SQLite result codes require Python 3.11+")
+        error.sqlite_errorcode = getattr(sqlite3, code)
+
+    def fail(_):
+        raise error
+
+    monkeypatch.setattr(cache, "encode", fail)
+    with cache.SqlKvCache(config.Bag(cache=tmp_path / "cache.db", cache_period=60)) as kv:
+        kv.save("key", "value")
+
+    assert len(caplog.messages) == 1
+    warning = caplog.messages[0]
+    assert warning.startswith(f"Failed to save resources to the cache: {message}")
+    assert ("--cache" in warning) == lock
+    assert ("c7n-org" in warning) == lock
+
+
 @pytest.mark.skipif(
     not hasattr(sqlite3.Connection, "setlimit"),
     reason="sqlite3.Connection.setlimit needs python 3.11+")
@@ -131,6 +195,7 @@ def test_sqlkv_save_too_large(tmp_path, caplog):
 
     assert kv.get(k1) is None
     assert "Failed to save resources to the cache" in caplog.text
+    assert "--cache" not in caplog.text
     kv.close()
 
 
@@ -155,4 +220,5 @@ def test_sqlkv_save_blob_overflow(tmp_path, caplog, monkeypatch):
     monkeypatch.undo()
     assert kv.get(k1) is None
     assert "Failed to save resources to the cache" in caplog.text
+    assert "--cache" not in caplog.text
     kv.close()
