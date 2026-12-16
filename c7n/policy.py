@@ -1177,6 +1177,7 @@ class Policy:
 
     def __init__(self, data, options, session_factory=None):
         self.data = data
+        self._push_data = None
         self.options = options
         assert "name" in self.data
         if session_factory is None:
@@ -1256,6 +1257,13 @@ class Policy:
         for a in self.resource_manager.actions:
             a.validate()
 
+    def _get_now(self):
+        # a provider or resource declares the date format its api accepts, so a
+        # policy can write {now:-7d} without knowing it.
+        date_format = getattr(
+            getattr(self.resource_manager, 'resource_type', None), 'date_format', None)
+        return utils.FormatDate(datetime.utcnow(), date_format)
+
     def get_variables(self, variables=None):
         """Get runtime variables for policy interpolation.
 
@@ -1271,10 +1279,6 @@ class Policy:
             variables = {}
 
         partition = utils.get_partition(self.options.region)
-        # a provider or resource declares the date format its api accepts, so a
-        # policy can write {now:-7d} without knowing it.
-        date_format = getattr(
-            getattr(self.resource_manager, 'resource_type', None), 'date_format', None)
         if 'mode' in self.data:
             if 'role' in self.data['mode'] and not self.data['mode']['role'].startswith("arn:aws"):
                 self.data['mode']['role'] = "arn:%s:iam::%s:role/%s" % \
@@ -1299,7 +1303,7 @@ class Policy:
             'now': (
                 utils.DeferredFormatString('now')
                 if isinstance(self.get_execution_mode(), ServerlessExecutionMode)
-                else utils.FormatDate(datetime.utcnow(), date_format)
+                else self._get_now()
             ),
             # account increase limit action
             'service': '{service}',
@@ -1330,6 +1334,7 @@ class Policy:
 
         # Update ourselves in place
         self.data = updated
+        self._push_data = None
 
         # NOTE update the policy conditions base on the new self.data
         self.conditions.update(self.data)
@@ -1346,8 +1351,34 @@ class Policy:
             if old_a.type == 'notify' and 'subject' in old_a.data:
                 new_a.data['subject'] = old_a.data['subject']
 
+    def _expand_runtime_variables(self):
+        if self._push_data is None:
+            self._push_data = self.data
+        var_fmt = VarFormat()
+        updated = utils.format_string_values(
+            self._push_data,
+            err_fallback=(IndexError, KeyError, ValueError),
+            formatter=var_fmt.format_partial,
+            now=self._get_now(),
+        )
+        if updated == self.data:
+            return
+        was_validated = self.conditions.initialized
+        self.data = updated
+        self.conditions.update(self.data)
+        self.resource_manager = self.load_resource_manager()
+        if was_validated:
+            self.conditions.validate()
+            self.resource_manager.validate()
+            for f in self.resource_manager.filters:
+                f.validate()
+            for a in self.resource_manager.actions:
+                a.validate()
+
     def push(self, event, lambda_ctx=None):
         mode = self.get_execution_mode()
+        if isinstance(mode, ServerlessExecutionMode):
+            self._expand_runtime_variables()
         return mode.run(event, lambda_ctx)
 
     def provision(self):
