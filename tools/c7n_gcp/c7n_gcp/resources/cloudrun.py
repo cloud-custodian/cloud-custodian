@@ -4,6 +4,7 @@ from c7n_gcp.provider import resources
 from c7n_gcp.query import QueryResourceManager, TypeInfo
 from c7n_gcp.filters import IamPolicyFilter
 from c7n_gcp.filters.iampolicy import IamPolicyValueFilter
+from c7n_gcp.filters.recommender import RecommenderFilter
 from c7n.exceptions import PolicyExecutionError
 from c7n.utils import local_session, jmespath_search
 
@@ -99,6 +100,32 @@ class CloudRunService(QueryResourceManager):
             if r.get('metadata', {}).get('labels'):
                 r['labels'] = dict(r['metadata']['labels'])
         return resources
+
+
+@CloudRunService.filter_registry.register("recommend")
+class CloudRunServiceRecommenderFilter(RecommenderFilter):
+    """Matches recommendations to services by the name the Cloud Run api uses.
+
+    A service's name, selfLink and location are under its metadata, and its selfLink
+    is a Knative path rather than the projects/.../services/... name recommendations
+    use. Its recommendations are listed under its own location.
+    """
+
+    @staticmethod
+    def _location(resource):
+        return resource.get("metadata", {}).get("labels", {}).get(
+            "cloud.googleapis.com/location")
+
+    def get_regions(self, resources):
+        return list({loc for loc in map(self._location, resources) if loc})
+
+    def resource_names(self, resource):
+        metadata = resource.get("metadata", {})
+        location = self._location(resource)
+        if not (location and metadata.get("namespace") and metadata.get("name")):
+            return []
+        return ["projects/{}/locations/{}/services/{}".format(
+            metadata["namespace"], location, metadata["name"])]
 
 
 @CloudRunService.filter_registry.register("iam-policy")
