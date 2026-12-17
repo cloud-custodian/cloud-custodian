@@ -240,3 +240,12 @@ class MetricFilterSharedCallTest(BaseTest):
         self._run(manager, resource, percentile=50, metric_namespace='ns.a')
         self._run(manager, resource, percentile=50, metric_namespace='ns.b')
         self.assertEqual(len(resource['c7n:metrics']), 2)
+
+    def test_filtering_before_the_execution_context(self):
+        # Event mode filters before entering policy.ctx, so execution_id is still None
+        manager = self._manager([1, 2, 3])
+        manager.ctx.execution_id = None
+        resource = {'id': 'vm'}
+        self._run(manager, resource, percentile=50, period_start='start-of-day')
+        self._run(manager, resource, percentile=90, period_start='start-of-day')
+        self.assertEqual(manager.get_client.return_value.metrics.list.call_count, 1)

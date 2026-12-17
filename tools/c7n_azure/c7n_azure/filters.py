@@ -1,5 +1,6 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import threading
 import json
 import logging
 import isodate
@@ -43,6 +44,9 @@ scalar_ops = {
     'lt': operator.lt,
     'less-than': operator.lt
 }
+
+
+_metric_cache_lock = threading.Lock()
 
 
 class MetricFilter(Filter):
@@ -420,12 +424,16 @@ class MetricFilter(Filter):
     def _get_metrics_cache(self):
         # Shared by the filters of one policy run. The container host runs the same policy
         # object again, so the points are dropped when a new execution starts.
+        # The id and the points are one value, set under a lock, because the filter's worker
+        # threads call this concurrently. Event mode filters before entering the context, when
+        # execution_id may still be None.
         state = vars(self.manager)
         execution_id = getattr(self.manager.ctx, 'execution_id', None)
-        if state.get('_metric_filter_execution') != execution_id:
-            state['_metric_filter_execution'] = execution_id
-            state['_metric_filter_cache'] = {}
-        return state['_metric_filter_cache']
+        with _metric_cache_lock:
+            entry = state.get('_metric_filter_cache')
+            if entry is None or entry[0] != execution_id:
+                entry = state['_metric_filter_cache'] = (execution_id, {})
+        return entry[1]
 
     def _write_percentile_to_resource(self, resource, value):
         resource_metrics = resource.setdefault(get_annotation_prefix('metrics'), {})
