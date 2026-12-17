@@ -571,6 +571,47 @@ class CloudFront(BaseTest):
         self.assertEqual(resources, [])
         self.assertEqual(resource['c7n:mismatched-s3-origin'], [])
 
+    def test_distribution_check_s3_origin_several_missing_buckets(self):
+        # A distribution with several missing buckets is returned once, listing
+        # all of them.
+        factory = self.replay_flight_data("test_distribution_check_s3_origin_missing_bucket")
+
+        p = self.load_policy(
+            {
+                "name": "test_distribution_check_s3_origin",
+                "resource": "distribution",
+                "filters": [{"type": "mismatch-s3-origin", "check_custom_origins": True}],
+            },
+            session_factory=factory,
+        )
+
+        resource = {
+            "Id": "E3Q5UC7SQLL7MN",
+            "Origins": {
+                "Items": [
+                    {
+                        "DomainName": "c7n-missing-1.s3.amazonaws.com",
+                        "S3OriginConfig": {"OriginAccessIdentity": ""},
+                    },
+                    {
+                        "DomainName": "c7n-test-bucket.s3.amazonaws.com",
+                        "S3OriginConfig": {"OriginAccessIdentity": ""},
+                    },
+                    {
+                        "DomainName": "c7n-missing-2.s3-website-us-east-1.amazonaws.com",
+                        "OriginPath": "",
+                        "CustomOriginConfig": {"HTTPPort": 80},
+                    },
+                ]
+            },
+        }
+
+        resources = p.resource_manager.filters[0].process([resource])
+
+        self.assertEqual(resources, [resource])
+        self.assertEqual(
+            resource['c7n:mismatched-s3-origin'], ['c7n-missing-1', 'c7n-missing-2'])
+
     def test_distribution_check_logging_enabled(self):
         factory = self.replay_flight_data("test_distribution_check_logging_enabled")
 

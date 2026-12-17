@@ -730,3 +730,39 @@ def get_firewall_port_ranges(firewall_resources):
                 r[action][protocol_index] = protocol
         firewall_resources[r_index] = r
     return firewall_resources
+
+
+def parse_protobuf_duration_to_seconds(duration):
+    """Convert a protobuf Duration string (for example ``2592000s``) to seconds.
+
+    Whole-second durations return an ``int``; durations with fractional
+    seconds (for example ``3600.5s``) return a ``float``.
+    """
+    expected_format = "Expected format <seconds>s (e.g. 2592000s)."
+
+    if duration is None:
+        return None
+
+    if not isinstance(duration, str):
+        raise ValueError(
+            f"Expected protobuf duration as string. {expected_format} "
+            f"got {type(duration).__name__}"
+        )
+
+    duration_value = duration.strip()
+    if not duration_value.endswith('s'):
+        raise ValueError(
+            f"Invalid protobuf duration format: {duration}. {expected_format}"
+        )
+
+    try:
+        seconds = float(duration_value[:-1])
+    except ValueError:
+        seconds = None
+
+    if seconds is None or not math.isfinite(seconds):
+        raise ValueError(
+            f"Invalid protobuf duration format: {duration}. {expected_format}"
+        )
+
+    return int(seconds) if seconds.is_integer() else seconds

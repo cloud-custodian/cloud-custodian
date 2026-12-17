@@ -1,5 +1,6 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import contextlib
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -1546,6 +1547,168 @@ class VertexAIHyperparameterTuningJobCancel(VertexAIMethodAction):
     schema = type_schema('cancel')
     method_spec = {'op': 'cancel'}
     permissions = ('aiplatform.hyperparameterTuningJobs.cancel',)
+    attr_filter = ('state', CANCELLABLE_JOB_STATES)
+
+    def get_resource_params(self, model, resource):
+        return {'name': resource['name']}
+
+
+@resources.register('vertex-ai-tuning-job')
+class VertexAITuningJob(VertexAIQueryManager):
+    """GCP Vertex AI Tuning Job Resource
+
+    Vertex AI Tuning Jobs fine-tune foundation models (e.g. supervised
+    fine-tuning or preference optimization of Gemini models). They are
+    distinct from Hyperparameter Tuning Jobs, which run automated
+    hyperparameter search over custom training workloads.
+
+    :example:
+
+    List all Tuning Jobs in specific locations:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: vertexai-tuning-jobs-inventory
+            resource: gcp.vertex-ai-tuning-job
+            query:
+              - location: us-central1
+              - location: europe-west4
+
+    :example:
+
+    Find Tuning Jobs that have been running for more than 24 hours:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: gcp-vertex-ai-tuning-jobs-long-running
+            resource: gcp.vertex-ai-tuning-job
+            query:
+              - filter: 'state="JOB_STATE_RUNNING"'
+            filters:
+              - type: value
+                key: startTime
+                value_type: age
+                op: greater-than
+                value: 1
+
+    :example:
+
+    Find Tuning Jobs not using an approved service account:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: gcp-vertex-ai-tuning-jobs-unapproved-service-account
+            resource: gcp.vertex-ai-tuning-job
+            filters:
+              - type: value
+                key: serviceAccount
+                op: not-in
+                value:
+                  - tuning@my-project.iam.gserviceaccount.com
+
+    :example:
+
+    Find Tuning Jobs missing a valid data-classification label:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: gcp-vertex-ai-tuning-jobs-data-classification
+            resource: gcp.vertex-ai-tuning-job
+            filters:
+              - not:
+                - type: value
+                  key: labels."data-classification"
+                  op: in
+                  value: [public, private, confidential, restricted]
+    """
+
+    class resource_type(VertexAITypeInfo):
+        component = 'projects.locations.tuningJobs'
+        enum_spec = ('list', 'tuningJobs[]', None)
+        default_report_fields = [
+            'name', 'tunedModelDisplayName', 'baseModel', 'state',
+            'createTime', 'startTime', 'endTime'
+        ]
+        # Tuning Jobs aren't a supported Cloud Asset Inventory type.
+        permissions = ('aiplatform.tuningJobs.list',)
+        urn_component = 'tuning-job'
+
+    @contextlib.contextmanager
+    def _ignore_access_errors(self):
+        """Skip a location where Tuning Jobs are not offered.
+
+        Tuning Jobs are available in fewer locations than the rest of Vertex
+        AI, and listing them in some (e.g. me-central2) is rejected with a
+        403 rather than returning an empty list. GCP also answers a missing
+        permission with a 403, so only the one carrying
+        LOCATION_POLICY_VIOLATED is skipped, and any other still fails the
+        policy. The base _fetch_resources enters this once per location, so a
+        skip drops only that location.
+        """
+        try:
+            with super()._ignore_access_errors():
+                yield
+        except HttpError as e:
+            if e.resp.status != 403 or not _location_unavailable(e):
+                raise
+            self.log.warning(
+                'Skipping location, tuning jobs are not available there: %s', e.reason)
+
+
+def _location_unavailable(e):
+    """Whether a 403 means the location does not offer the API.
+
+    The reason sits under error.details as a google.rpc.ErrorInfo, where
+    extract_errors, which reads error.errors[0].reason, does not look.
+    """
+    try:
+        details = json.loads(e.content)['error'].get('details', ())
+        return any(d.get('reason') == 'LOCATION_POLICY_VIOLATED' for d in details)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+@VertexAITuningJob.action_registry.register('cancel')
+class VertexAITuningJobCancel(VertexAIMethodAction):
+    """Cancel Vertex AI Tuning Jobs
+
+    Cancels a running Vertex AI Tuning Job. This is useful for cost control
+    when fine-tuning jobs run longer than expected or were submitted without
+    approval.
+
+    **Note**: Only jobs in a non-terminal state can be cancelled; jobs in any
+    other state are logged and skipped.
+
+    :example:
+
+    Cancel tuning jobs that have been running for more than 24 hours:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: cancel-long-running-tuning-jobs
+            resource: gcp.vertex-ai-tuning-job
+            query:
+              - filter: 'state="JOB_STATE_RUNNING"'
+            filters:
+              - type: value
+                key: startTime
+                value_type: age
+                op: greater-than
+                value: 1
+            actions:
+              - type: cancel
+
+    https://cloud.google.com/vertex-ai/docs/reference/rest/v1/projects.locations.tuningJobs/cancel
+    """
+
+    schema = type_schema('cancel')
+    method_spec = {'op': 'cancel'}
+    permissions = ('aiplatform.tuningJobs.cancel',)
     attr_filter = ('state', CANCELLABLE_JOB_STATES)
 
     def get_resource_params(self, model, resource):
