@@ -158,9 +158,20 @@ class MetricFilter(Filter):
     at all follows ``no_data_action`` (``to_zero`` reads it as 0). Chain one
     filter per percentile to require several of them.
 
+    With ``percentile`` set, the filter writes only the percentile it compared
+    to ``c7n:metrics``, as ``{'percentile': 95, 'value': 3.85}`` under the usual
+    key followed by ``, p95``. To keep the points as well, chain a filter with
+    the same query and no ``percentile``.
+
+    Chained filters share one Azure Monitor call per resource when their
+    ``metric``, ``metric_namespace``, ``aggregation``, ``interval``,
+    ``timeframe``, ``filter`` and ``dimensions`` are the same and
+    ``period_start`` is ``start-of-day``. With ``period_start: auto`` each
+    filter's window ends at the time it runs, so each makes its own call.
+
     :example:
 
-    Find PostgreSQL flexible servers whose one-minute average CPU stayed under
+    Find PostgreSQL flexible servers whose five-minute average CPU stayed under
     35% at the median and under 75% at the 99th percentile over the last 30 days
 
     .. code-block:: yaml
@@ -172,7 +183,7 @@ class MetricFilter(Filter):
               - type: metric
                 metric: cpu_percent
                 aggregation: average
-                interval: PT1M
+                interval: PT5M
                 timeframe: 720
                 period_start: start-of-day
                 percentile: 50
@@ -181,7 +192,7 @@ class MetricFilter(Filter):
               - type: metric
                 metric: cpu_percent
                 aggregation: average
-                interval: PT1M
+                interval: PT5M
                 timeframe: 720
                 period_start: start-of-day
                 percentile: 99
@@ -321,29 +332,34 @@ class MetricFilter(Filter):
             return [item for item in processed if item is not None]
 
     def get_metric_data(self, resource):
-        cached_metric_data = self._get_cached_metric_data(resource)
-        if cached_metric_data:
-            return cached_metric_data['measurement']
-        try:
-            metrics_data = self.client.metrics.list(
-                self.get_resource_id(resource),
-                timespan=self.timespan,
-                interval=isodate.duration_isoformat(self.interval),
-                metricnames=self.metric,
-                aggregation=self.aggregation,
-                metricnamespace=self.metricnamespace,
-                filter=self.get_filter(resource)
-            )
-        except HttpResponseError:
-            self.log.exception("Could not get metric: %s on %s" % (
-                self.metric, resource['id']))
-            return None
-
-        if len(metrics_data.value) > 0 and len(metrics_data.value[0].timeseries) > 0:
-            m = [getattr(item, self.aggregation)
-                for item in metrics_data.value[0].timeseries[0].data]
+        cache = self._get_metrics_cache()
+        cache_key = (resource['id'], self.get_resource_id(resource), self.metricnamespace,
+                     self.timespan, self._get_metrics_cache_key())
+        if cache_key in cache:
+            metrics_data, m = cache[cache_key]
         else:
-            m = None
+            try:
+                metrics_data = self.client.metrics.list(
+                    self.get_resource_id(resource),
+                    timespan=self.timespan,
+                    interval=isodate.duration_isoformat(self.interval),
+                    metricnames=self.metric,
+                    aggregation=self.aggregation,
+                    metricnamespace=self.metricnamespace,
+                    filter=self.get_filter(resource)
+                )
+            except HttpResponseError:
+                self.log.exception("Could not get metric: %s on %s" % (
+                    self.metric, resource['id']))
+                return None
+
+            if len(metrics_data.value) > 0 and len(metrics_data.value[0].timeseries) > 0:
+                m = [getattr(item, self.aggregation)
+                    for item in metrics_data.value[0].timeseries[0].data]
+            else:
+                m = None
+            # Raw points, so a later filter with another no_data_action reads them unchanged
+            cache[cache_key] = (metrics_data, m)
 
         if self.no_data_action == "to_zero":
             if m is None:
@@ -351,7 +367,8 @@ class MetricFilter(Filter):
             else:
                 m = [0 if v is None else v for v in m]
 
-        self._write_metric_to_resource(resource, metrics_data, m)
+        if self.percentile is None:
+            self._write_metric_to_resource(resource, metrics_data, m)
 
         return m
 
@@ -400,11 +417,14 @@ class MetricFilter(Filter):
             self.dimensions,
         )
 
-    def _get_cached_metric_data(self, resource):
-        metrics = resource.get(get_annotation_prefix('metrics'))
-        if not metrics:
-            return None
-        return metrics.get(self._get_metrics_cache_key())
+    def _get_metrics_cache(self):
+        # On the manager, so it is shared by the filters of one policy and goes with it
+        return vars(self.manager).setdefault('_metric_filter_cache', {})
+
+    def _write_percentile_to_resource(self, resource, value):
+        resource_metrics = resource.setdefault(get_annotation_prefix('metrics'), {})
+        key = "{}, p{:g}".format(self._get_metrics_cache_key(), self.percentile)
+        resource_metrics[key] = {'percentile': self.percentile, 'value': value}
 
     def passes_op_filter(self, resource):
         m_data = self.get_metric_data(resource)
@@ -419,6 +439,7 @@ class MetricFilter(Filter):
                 if self.no_data_action != 'to_zero':
                     return self.no_data_action == 'include'
                 aggregate_value = 0
+            self._write_percentile_to_resource(resource, aggregate_value)
         return self.op(aggregate_value, self.threshold)
 
     def process_resource(self, resource):

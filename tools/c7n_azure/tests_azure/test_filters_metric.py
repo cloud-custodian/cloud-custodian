@@ -1,6 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
-from unittest.mock import Mock
+import datetime
+from unittest.mock import Mock, patch
 
 from .azure_common import BaseTest
 from c7n_azure.filters import MetricFilter
@@ -163,3 +164,62 @@ class MetricFilterPercentileTest(BaseTest):
             f = self._get_filter(95, 'lt', 45, no_data_action=action)
             f.get_metric_data.return_value = [None, None]
             self.assertEqual(f.passes_op_filter({'id': 'vm'}), expected)
+
+
+class MetricFilterSharedCallTest(BaseTest):
+    """Runs process() with a mocked Monitor client, so the cache and to_zero paths run."""
+
+    NOW = datetime.datetime(2026, 1, 31, 12, 0, tzinfo=datetime.timezone.utc)
+
+    def _manager(self, points):
+        series = Mock(data=[Mock(average=v) for v in points])
+        metrics_data = Mock(value=[Mock(timeseries=[series])])
+        metrics_data.as_dict.return_value = {'points': points}
+        manager = Mock()
+        manager.get_client.return_value.metrics.list.return_value = metrics_data
+        return manager
+
+    def _run(self, manager, resource, **data):
+        f = MetricFilter(data=dict({'type': 'metric', 'metric': 'Percentage CPU',
+                                    'aggregation': 'average', 'interval': 'PT5M',
+                                    'op': 'lt', 'threshold': 100}, **data),
+                         manager=manager)
+        with patch('c7n_azure.utils.utcnow', return_value=self.NOW):
+            return f.process([resource])
+
+    def test_chained_percentiles_share_one_call(self):
+        manager = self._manager([1, 2, 3, 99, None])
+        resource = {'id': 'vm'}
+        self.assertEqual(self._run(manager, resource, percentile=50), [resource])
+        self.assertEqual(self._run(manager, resource, percentile=99), [resource])
+        self.assertEqual(manager.get_client.return_value.metrics.list.call_count, 1)
+        entries = {k.rsplit(', ', 1)[1]: v for k, v in resource['c7n:metrics'].items()}
+        self.assertEqual(sorted(entries), ['p50', 'p99'])
+        self.assertEqual(entries['p50'], {'percentile': 50, 'value': 2.5})
+        self.assertEqual(entries['p99']['percentile'], 99)
+        self.assertAlmostEqual(entries['p99']['value'], 96.12)
+
+    def test_without_percentile_keeps_the_points_annotation(self):
+        manager = self._manager([1, 2, 3])
+        resource = {'id': 'vm'}
+        self._run(manager, resource)
+        (entry,) = resource['c7n:metrics'].values()
+        self.assertEqual(entry, {'metrics_data': {'points': [1, 2, 3]},
+                                 'measurement': [1, 2, 3]})
+
+    def test_to_zero_does_not_leak_into_a_later_exclude_filter(self):
+        manager = self._manager([1, None, 3])
+        resource = {'id': 'vm'}
+        # p0 is 0 once to_zero fills the gap, and 1 when the gap is left out
+        self.assertEqual(self._run(manager, resource, percentile=0, threshold=0.5,
+                                   no_data_action='to_zero'), [resource])
+        self.assertEqual(self._run(manager, resource, percentile=0, threshold=0.5,
+                                   no_data_action='exclude'), [])
+        self.assertEqual(manager.get_client.return_value.metrics.list.call_count, 1)
+
+    def test_cache_is_per_manager(self):
+        resource = {'id': 'vm'}
+        first, second = self._manager([1]), self._manager([1])
+        self._run(first, resource, percentile=50)
+        self._run(second, resource, percentile=50)
+        self.assertEqual(second.get_client.return_value.metrics.list.call_count, 1)
