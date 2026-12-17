@@ -7,6 +7,7 @@ from time import sleep
 from urllib.parse import urlparse
 from random import uniform
 import requests
+from dateutil.parser import isoparse
 from jsonpointer import resolve_pointer, JsonPointerException
 from jsonpatch import JsonPatch
 from copy import deepcopy
@@ -38,12 +39,13 @@ class SplunkHecDelivery:
 
         :param msg: c7n notification message
         :type msg: dict
-        :param msg_timestamp: provider timestamp for the event, or None to let
-          Splunk assign the time.
+        :param msg_timestamp: Unix seconds, an SQS millisecond string, or a
+          Pub/Sub RFC 3339 string. Missing or invalid values let Splunk assign the time.
         :type msg_timestamp: int, float, str or None
         :return: list of Splunk payload dicts
         :rtype: list
         """
+        timestamp = self._normalize_timestamp(msg_timestamp)
         payloads = []
         events = self.get_splunk_events(msg)
         indices = self._splunk_indices_for_message(msg)
@@ -57,10 +59,24 @@ class SplunkHecDelivery:
                     "index": index,
                     "event": event,
                 }
-                if msg_timestamp is not None:
-                    payload["time"] = msg_timestamp
+                if timestamp is not None:
+                    payload["time"] = timestamp
                 payloads.append(payload)
         return payloads
+
+    @staticmethod
+    def _normalize_timestamp(timestamp):
+        if not isinstance(timestamp, str):
+            return timestamp if isinstance(timestamp, (int, float)) else None
+        try:
+            if timestamp.isascii() and timestamp.isdecimal():
+                return int(timestamp) / 1000
+            parsed = isoparse(timestamp)
+            if parsed.tzinfo is not None:
+                return parsed.timestamp()
+        except (ValueError, OverflowError):
+            pass
+        return None
 
     def get_splunk_events(self, msg):
         """
