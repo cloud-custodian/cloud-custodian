@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import base64
+from datetime import datetime, timedelta, timezone
 import json
 import unittest
 import zlib
@@ -78,7 +79,11 @@ class AzureTest(unittest.TestCase):
     @patch.object(StorageUtilities, "delete_queue_message")
     @patch.object(StorageUtilities, "get_queue_messages")
     def test_run(self, mock_get_messages, mock_delete, mock_client, mock_process):
-        mock_get_messages.side_effect = [[self.compressed_message], []]
+        self.compressed_message.inserted_on = datetime(
+            1970, 1, 1, 2, 0, 1, 500000, tzinfo=timezone(timedelta(hours=2))
+        )
+        message_without_timestamp = Mock(inserted_on=None)
+        mock_get_messages.side_effect = [[self.compressed_message, message_without_timestamp], []]
         mock_client.return_value = (None, None)
         mock_process.return_value = True
 
@@ -87,8 +92,17 @@ class AzureTest(unittest.TestCase):
         azure_processor.run(False)
 
         self.assertEqual(2, mock_get_messages.call_count)
-        self.assertEqual(1, mock_process.call_count)
-        mock_delete.assert_called()
+        self.assertEqual(
+            [call(self.compressed_message, 1.5), call(message_without_timestamp, None)],
+            mock_process.call_args_list,
+        )
+        self.assertEqual(
+            [
+                call(None, None, message=self.compressed_message),
+                call(None, None, message=message_without_timestamp),
+            ],
+            mock_delete.call_args_list,
+        )
 
     @patch("sendgrid.SendGridAPIClient.send")
     def test_sendgrid_handler(self, mock_send):

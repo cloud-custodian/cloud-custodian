@@ -38,9 +38,9 @@ class SplunkHecDelivery:
 
         :param msg: c7n notification message
         :type msg: dict
-        :param msg_timestamp: int timestamp (milliseconds) when message was sent
-          to SQS, for use as event timestamp in Splunk.
-        :type msg_timestamp: int
+        :param msg_timestamp: provider timestamp for the event, or None to let
+          Splunk assign the time.
+        :type msg_timestamp: int, float, str or None
         :return: list of Splunk payload dicts
         :rtype: list
         """
@@ -50,16 +50,16 @@ class SplunkHecDelivery:
         sourcetype = self.config.get("splunk_hec_sourcetype", "_json")
         for event in events:
             for index in indices:
-                payloads.append(
-                    {
-                        "time": msg_timestamp,
-                        "host": "cloud-custodian",
-                        "source": "%s-cloud-custodian" % event.get("account", "unknown"),
-                        "sourcetype": sourcetype,
-                        "index": index,
-                        "event": event,
-                    }
-                )
+                payload = {
+                    "host": "cloud-custodian",
+                    "source": "%s-cloud-custodian" % event.get("account", "unknown"),
+                    "sourcetype": sourcetype,
+                    "index": index,
+                    "event": event,
+                }
+                if msg_timestamp is not None:
+                    payload["time"] = msg_timestamp
+                payloads.append(payload)
         return payloads
 
     def get_splunk_events(self, msg):

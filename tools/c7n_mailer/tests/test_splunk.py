@@ -79,6 +79,16 @@ class TestGetSplunkPayloads(DeliveryTester):
         assert mock_gse.mock_calls == [call(msg)]
         assert mock_sifm.mock_calls == [call(msg)]
 
+    @pytest.mark.parametrize("timestamp", [None, 0])
+    def test_optional_timestamp(self, timestamp):
+        msg = {"action": {"to": ["splunkhec://test"]}, "resources": [{}]}
+        (payload,) = self.cls.get_splunk_payloads(msg, timestamp)
+
+        if timestamp is None:
+            assert "time" not in payload
+        else:
+            assert payload["time"] == 0
+
     @patch(
         "%s.get_splunk_events" % pb, return_value=[{"account": "A", "resource": 1}, {"resource": 2}]
     )

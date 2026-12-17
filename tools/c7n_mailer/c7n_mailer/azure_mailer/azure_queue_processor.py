@@ -48,8 +48,10 @@ class MailerAzureQueueProcessor(MessageTargetMixin):
             for queue_message in queue_messages:
                 self.logger.debug("Message id: %s received" % queue_message.id)
 
+                inserted_on = queue_message.inserted_on
+                timestamp = inserted_on.timestamp() if inserted_on is not None else None
                 if (
-                    self.process_azure_queue_message(queue_message, str(queue_message.inserted_on))
+                    self.process_azure_queue_message(queue_message, timestamp)
                     or queue_message.dequeue_count > self.max_message_retry
                 ):
                     # If message handled successfully or max retry hit, delete
