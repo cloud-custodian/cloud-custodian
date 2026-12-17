@@ -190,8 +190,10 @@ class MetricFilterSharedCallTest(BaseTest):
     def test_chained_percentiles_share_one_call(self):
         manager = self._manager([1, 2, 3, 99, None])
         resource = {'id': 'vm'}
-        self.assertEqual(self._run(manager, resource, percentile=50), [resource])
-        self.assertEqual(self._run(manager, resource, percentile=99), [resource])
+        self.assertEqual(
+            self._run(manager, resource, percentile=50, period_start='start-of-day'), [resource])
+        self.assertEqual(
+            self._run(manager, resource, percentile=99, period_start='start-of-day'), [resource])
         self.assertEqual(manager.get_client.return_value.metrics.list.call_count, 1)
         entries = {k.rsplit(', ', 1)[1]: v for k, v in resource['c7n:metrics'].items()}
         self.assertEqual(sorted(entries), ['p50', 'p99'])
@@ -223,3 +225,18 @@ class MetricFilterSharedCallTest(BaseTest):
         self._run(first, resource, percentile=50)
         self._run(second, resource, percentile=50)
         self.assertEqual(second.get_client.return_value.metrics.list.call_count, 1)
+
+    def test_new_execution_reads_the_points_again(self):
+        manager = self._manager([1, 2, 3])
+        resource = {'id': 'vm'}
+        self._run(manager, resource, percentile=50, period_start='start-of-day')
+        manager.ctx.execution_id = 'next-run'
+        self._run(manager, resource, percentile=50, period_start='start-of-day')
+        self.assertEqual(manager.get_client.return_value.metrics.list.call_count, 2)
+
+    def test_percentile_annotation_names_the_metric_namespace(self):
+        manager = self._manager([1, 2, 3])
+        resource = {'id': 'vm'}
+        self._run(manager, resource, percentile=50, metric_namespace='ns.a')
+        self._run(manager, resource, percentile=50, metric_namespace='ns.b')
+        self.assertEqual(len(resource['c7n:metrics']), 2)

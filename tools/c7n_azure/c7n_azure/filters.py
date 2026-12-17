@@ -418,12 +418,21 @@ class MetricFilter(Filter):
         )
 
     def _get_metrics_cache(self):
-        # On the manager, so it is shared by the filters of one policy and goes with it
-        return vars(self.manager).setdefault('_metric_filter_cache', {})
+        # Shared by the filters of one policy run. The container host runs the same policy
+        # object again, so the points are dropped when a new execution starts.
+        state = vars(self.manager)
+        execution_id = getattr(self.manager.ctx, 'execution_id', None)
+        if state.get('_metric_filter_execution') != execution_id:
+            state['_metric_filter_execution'] = execution_id
+            state['_metric_filter_cache'] = {}
+        return state['_metric_filter_cache']
 
     def _write_percentile_to_resource(self, resource, value):
         resource_metrics = resource.setdefault(get_annotation_prefix('metrics'), {})
-        key = "{}, p{:g}".format(self._get_metrics_cache_key(), self.percentile)
+        key = self._get_metrics_cache_key()
+        if self.metricnamespace:
+            key = "{}, {}".format(key, self.metricnamespace)
+        key = "{}, p{:g}".format(key, self.percentile)
         resource_metrics[key] = {'percentile': self.percentile, 'value': value}
 
     def passes_op_filter(self, resource):
