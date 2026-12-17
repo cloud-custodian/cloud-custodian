@@ -709,6 +709,12 @@ repo. You can then reference it in the `notify` action as the `template`
 variable by file name minus extension. Templates ending with `.html.j2` are
 sent as HTML-formatted emails, all others are sent as plain text.
 
+Values interpolated into `.html.j2` templates are autoescaped, since resource
+data such as tag values comes from the accounts being scanned. If a template
+needs to emit markup from a value, for example a link built in a policy's
+`violation_desc`, mark it with jinja's `|safe` filter. Plain text templates are
+not escaped.
+
 You can use `-t` or `--templates` cli argument to pass custom folder with your templates.
 
 The following variables are available when rendering templates:
