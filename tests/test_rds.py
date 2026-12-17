@@ -1260,6 +1260,45 @@ class RDSSnapshotTest(BaseTest):
             tags,
         )
 
+    def test_rds_cross_region_copy_reserved_tags(self):
+        manager = mock.Mock()
+        manager.config.region = "us-east-1"
+        client = manager.session_factory.return_value.client.return_value
+        client.copy_db_snapshot.return_value = {"DBSnapshot": {"DBSnapshotArn": "copied"}}
+        user_tag = {"Key": "environment", "Value": "staging"}
+        policy_tag = {"Key": "origin", "Value": "us-east-1"}
+        source_tags = [
+            {"Key": "aws:backup:source-resource", "Value": "automatic"},
+            {"Key": "rds:system", "Value": "automatic"},
+            user_tag,
+        ]
+        snapshot = {
+            "DBSnapshotIdentifier": "rds:source",
+            "DBSnapshotArn": "source-arn",
+            "Tags": list(source_tags),
+        }
+        cases = [
+            (True, {"origin": "us-east-1"}, {"CopyTags": True, "Tags": [policy_tag, user_tag]}),
+            (False, {"origin": "us-east-1"}, {"Tags": [policy_tag]}),
+            (True, {}, {"CopyTags": True}),
+        ]
+        for copy_tags, policy_tags, expected in cases:
+            with self.subTest(copy_tags=copy_tags, policy_tags=policy_tags):
+                client.copy_db_snapshot.reset_mock()
+                action = rds.RegionCopySnapshot(
+                    {"target_region": "us-east-2", "copy_tags": copy_tags, "tags": policy_tags},
+                    manager,
+                )
+                action.process([snapshot])
+
+                client.copy_db_snapshot.assert_called_once_with(
+                    TargetDBSnapshotIdentifier="rds-source",
+                    SourceRegion="us-east-1",
+                    SourceDBSnapshotIdentifier="source-arn",
+                    **expected,
+                )
+                self.assertEqual(snapshot["Tags"], source_tags)
+
     def test_rds_snapshot_tag_filter(self):
         factory = self.replay_flight_data("test_rds_snapshot_tag_filter")
         client = factory().client("rds")
