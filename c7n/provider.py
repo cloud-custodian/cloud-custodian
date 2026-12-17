@@ -82,14 +82,8 @@ def import_resource_classes(resource_map, resource_types):
     for rmodule in rmods:
         try:
             mod_map[rmodule] = importlib.import_module(rmodule)
-        except ModuleNotFoundError:  # pragma: no cover
+        except ModuleNotFoundError:
             import_errs.add(rmodule)
-
-    for emod in import_errs:  # pragma: no cover
-        for rtype, rclass in resource_map.items():
-            if emod == rclass.rsplit('.', 1)[0]:
-                log.warning('unable to import %s from %s', rtype, emod)
-                resource_types.remove(rtype)
 
     for rtype in resource_types:
         if rtype in not_found:
@@ -98,7 +92,10 @@ def import_resource_classes(resource_map, resource_types):
         if isinstance(provider_value, type):
             found.append(provider_value)
             continue
-        rmodule, rclass = resource_map[rtype].rsplit('.', 1)
+        rmodule, rclass = provider_value.rsplit('.', 1)
+        if rmodule in import_errs:
+            log.warning('unable to import %s from %s', rtype, rmodule)
+            continue
         r = getattr(mod_map[rmodule], rclass, None)
         if r is None:
             not_found.add(rtype)
