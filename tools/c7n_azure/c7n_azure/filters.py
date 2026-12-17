@@ -1,6 +1,5 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
-import threading
 import json
 import logging
 import isodate
@@ -44,9 +43,6 @@ scalar_ops = {
     'lt': operator.lt,
     'less-than': operator.lt
 }
-
-
-_metric_cache_lock = threading.Lock()
 
 
 class MetricFilter(Filter):
@@ -169,9 +165,9 @@ class MetricFilter(Filter):
 
     Chained filters share one Azure Monitor call per resource when their
     ``metric``, ``metric_namespace``, ``aggregation``, ``interval``,
-    ``timeframe``, ``filter`` and ``dimensions`` are the same and
-    ``period_start`` is ``start-of-day``. With ``period_start: auto`` each
-    filter's window ends at the time it runs, so each makes its own call.
+    ``timeframe``, ``period_start``, ``filter`` and ``dimensions`` are the
+    same. Filters at the top level and in ``and``/``or``/``not`` blocks of
+    one policy run share the call; a new run makes a new one.
 
     :example:
 
@@ -319,13 +315,21 @@ class MetricFilter(Filter):
         # Import utcnow function as it may have been overridden for testing purposes
         from c7n_azure.utils import utcnow
 
-        # Get timespan
-        end_time = utcnow()
-        start_time = end_time - timedelta(hours=self.timeframe)
+        # Shared with the other filters of this filter pass. Managers without
+        # one, such as a test double, give each call its own cache.
+        get_cache = getattr(self.manager, 'get_filter_pass_cache', None)
+        self._pass_cache = get_cache() if callable(get_cache) else {}
 
-        start_time, end_time = snap_to_period_start(start_time, end_time, self.period_start)
-
-        self.timespan = "{}/{}".format(start_time, end_time)
+        # Get timespan. Filters in one filter pass use the same window, so chained
+        # filters can share the points even when period_start is auto.
+        windows = self._pass_cache.setdefault('metric-windows', {})
+        window_key = (self.timeframe, self.period_start)
+        if window_key not in windows:
+            end_time = utcnow()
+            start_time = end_time - timedelta(hours=self.timeframe)
+            start_time, end_time = snap_to_period_start(start_time, end_time, self.period_start)
+            windows[window_key] = "{}/{}".format(start_time, end_time)
+        self.timespan = windows[window_key]
 
         # Create Azure Monitor client
         self.client = self.manager.get_client('azure.mgmt.monitor.MonitorManagementClient')
@@ -336,7 +340,7 @@ class MetricFilter(Filter):
             return [item for item in processed if item is not None]
 
     def get_metric_data(self, resource):
-        cache = self._get_metrics_cache()
+        cache = self._pass_cache.setdefault('metric-points', {})
         cache_key = (resource['id'], self.get_resource_id(resource), self.metricnamespace,
                      self.timespan, self._get_metrics_cache_key())
         if cache_key in cache:
@@ -420,20 +424,6 @@ class MetricFilter(Filter):
             self.filter,
             self.dimensions,
         )
-
-    def _get_metrics_cache(self):
-        # Shared by the filters of one policy run. The container host runs the same policy
-        # object again, so the points are dropped when a new execution starts.
-        # The id and the points are one value, set under a lock, because the filter's worker
-        # threads call this concurrently. Event mode filters before entering the context, when
-        # execution_id may still be None.
-        state = vars(self.manager)
-        execution_id = getattr(self.manager.ctx, 'execution_id', None)
-        with _metric_cache_lock:
-            entry = state.get('_metric_filter_cache')
-            if entry is None or entry[0] != execution_id:
-                entry = state['_metric_filter_cache'] = (execution_id, {})
-        return entry[1]
 
     def _write_percentile_to_resource(self, resource, value):
         resource_metrics = resource.setdefault(get_annotation_prefix('metrics'), {})

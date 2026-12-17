@@ -167,85 +167,91 @@ class MetricFilterPercentileTest(BaseTest):
 
 
 class MetricFilterSharedCallTest(BaseTest):
-    """Runs process() with a mocked Monitor client, so the cache and to_zero paths run."""
+    """Runs a policy's filter pass with a mocked Monitor client, so the cache runs."""
 
     NOW = datetime.datetime(2026, 1, 31, 12, 0, tzinfo=datetime.timezone.utc)
 
-    def _manager(self, points):
+    def _metric(self, **data):
+        return dict({'type': 'metric', 'metric': 'Percentage CPU', 'aggregation': 'average',
+                     'interval': 'PT5M', 'op': 'lt', 'threshold': 100}, **data)
+
+    def _manager(self, points, *filters):
+        p = self.load_policy({'name': 'test-metric-shared-call', 'resource': 'azure.vm',
+                              'filters': list(filters)}, validate=False)
         series = Mock(data=[Mock(average=v) for v in points])
         metrics_data = Mock(value=[Mock(timeseries=[series])])
         metrics_data.as_dict.return_value = {'points': points}
-        manager = Mock()
+        manager = p.resource_manager
+        manager.get_client = Mock()
         manager.get_client.return_value.metrics.list.return_value = metrics_data
         return manager
 
-    def _run(self, manager, resource, **data):
-        f = MetricFilter(data=dict({'type': 'metric', 'metric': 'Percentage CPU',
-                                    'aggregation': 'average', 'interval': 'PT5M',
-                                    'op': 'lt', 'threshold': 100}, **data),
-                         manager=manager)
-        with patch('c7n_azure.utils.utcnow', return_value=self.NOW):
-            return f.process([resource])
+    def _calls(self, manager):
+        return manager.get_client.return_value.metrics.list.call_count
+
+    def _filter(self, manager, resources):
+        # The clock moves on each read, so a shared window must come from one read
+        times = (self.NOW + datetime.timedelta(seconds=n) for n in range(100))
+        with patch('c7n_azure.utils.utcnow', side_effect=lambda: next(times)):
+            return manager.filter_resources(resources)
 
     def test_chained_percentiles_share_one_call(self):
-        manager = self._manager([1, 2, 3, 99, None])
+        manager = self._manager([1, 2, 3, 99, None],
+                                self._metric(percentile=50), self._metric(percentile=99))
         resource = {'id': 'vm'}
-        self.assertEqual(
-            self._run(manager, resource, percentile=50, period_start='start-of-day'), [resource])
-        self.assertEqual(
-            self._run(manager, resource, percentile=99, period_start='start-of-day'), [resource])
-        self.assertEqual(manager.get_client.return_value.metrics.list.call_count, 1)
+        self.assertEqual(self._filter(manager, [resource]), [resource])
+        self.assertEqual(self._calls(manager), 1)
         entries = {k.rsplit(', ', 1)[1]: v for k, v in resource['c7n:metrics'].items()}
         self.assertEqual(sorted(entries), ['p50', 'p99'])
         self.assertEqual(entries['p50'], {'percentile': 50, 'value': 2.5})
         self.assertEqual(entries['p99']['percentile'], 99)
         self.assertAlmostEqual(entries['p99']['value'], 96.12)
 
-    def test_without_percentile_keeps_the_points_annotation(self):
-        manager = self._manager([1, 2, 3])
+    def test_filters_in_a_boolean_block_share_the_call(self):
+        manager = self._manager([1, 2, 3], self._metric(percentile=50),
+                                {'or': [self._metric(percentile=90)]})
         resource = {'id': 'vm'}
-        self._run(manager, resource)
+        self.assertEqual(self._filter(manager, [resource]), [resource])
+        self.assertEqual(self._calls(manager), 1)
+
+    def test_without_percentile_keeps_the_points_annotation(self):
+        manager = self._manager([1, 2, 3], self._metric())
+        resource = {'id': 'vm'}
+        self._filter(manager, [resource])
         (entry,) = resource['c7n:metrics'].values()
         self.assertEqual(entry, {'metrics_data': {'points': [1, 2, 3]},
                                  'measurement': [1, 2, 3]})
 
     def test_to_zero_does_not_leak_into_a_later_exclude_filter(self):
-        manager = self._manager([1, None, 3])
-        resource = {'id': 'vm'}
         # p0 is 0 once to_zero fills the gap, and 1 when the gap is left out
-        self.assertEqual(self._run(manager, resource, percentile=0, threshold=0.5,
-                                   no_data_action='to_zero'), [resource])
-        self.assertEqual(self._run(manager, resource, percentile=0, threshold=0.5,
-                                   no_data_action='exclude'), [])
-        self.assertEqual(manager.get_client.return_value.metrics.list.call_count, 1)
+        manager = self._manager(
+            [1, None, 3],
+            self._metric(percentile=0, threshold=0.5, no_data_action='to_zero'),
+            self._metric(percentile=0, threshold=0.5, no_data_action='exclude'))
+        self.assertEqual(self._filter(manager, [{'id': 'vm'}]), [])
+        self.assertEqual(self._calls(manager), 1)
 
-    def test_cache_is_per_manager(self):
-        resource = {'id': 'vm'}
-        first, second = self._manager([1]), self._manager([1])
-        self._run(first, resource, percentile=50)
-        self._run(second, resource, percentile=50)
-        self.assertEqual(second.get_client.return_value.metrics.list.call_count, 1)
+    def test_new_filter_pass_reads_the_points_again(self):
+        # The container host runs one policy object for each event or schedule
+        manager = self._manager([1, 2, 3], self._metric(percentile=50, threshold=0))
+        self.assertEqual(self._filter(manager, [{'id': 'vm'}]), [])
+        self.assertEqual(self._filter(manager, [{'id': 'vm'}]), [])
+        self.assertEqual(self._calls(manager), 2)
+        self.assertEqual(manager.get_filter_pass_cache(), {})
 
-    def test_new_execution_reads_the_points_again(self):
+    def test_process_outside_a_filter_pass_does_not_share(self):
         manager = self._manager([1, 2, 3])
+        f = MetricFilter(data=self._metric(percentile=50), manager=manager)
         resource = {'id': 'vm'}
-        self._run(manager, resource, percentile=50, period_start='start-of-day')
-        manager.ctx.execution_id = 'next-run'
-        self._run(manager, resource, percentile=50, period_start='start-of-day')
-        self.assertEqual(manager.get_client.return_value.metrics.list.call_count, 2)
+        with patch('c7n_azure.utils.utcnow', return_value=self.NOW):
+            f.process([resource])
+            f.process([resource])
+        self.assertEqual(self._calls(manager), 2)
 
     def test_percentile_annotation_names_the_metric_namespace(self):
-        manager = self._manager([1, 2, 3])
+        manager = self._manager([1, 2, 3], self._metric(percentile=50, metric_namespace='ns.a'),
+                                self._metric(percentile=50, metric_namespace='ns.b'))
         resource = {'id': 'vm'}
-        self._run(manager, resource, percentile=50, metric_namespace='ns.a')
-        self._run(manager, resource, percentile=50, metric_namespace='ns.b')
+        self._filter(manager, [resource])
         self.assertEqual(len(resource['c7n:metrics']), 2)
-
-    def test_filtering_before_the_execution_context(self):
-        # Event mode filters before entering policy.ctx, so execution_id is still None
-        manager = self._manager([1, 2, 3])
-        manager.ctx.execution_id = None
-        resource = {'id': 'vm'}
-        self._run(manager, resource, percentile=50, period_start='start-of-day')
-        self._run(manager, resource, percentile=90, period_start='start-of-day')
-        self.assertEqual(manager.get_client.return_value.metrics.list.call_count, 1)
+        self.assertEqual(self._calls(manager), 2)
