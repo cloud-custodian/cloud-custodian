@@ -42,6 +42,27 @@ def test_s3_access_point(test, s3_access_point):
         )
 
 
+def test_s3_access_point_get_resources(test):
+    p = test.load_policy(
+        {'name': 'ap', 'resource': 'aws.s3-access-point'},
+        config={'account_id': ACCOUNT_ID},
+    )
+    manager = p.resource_manager
+    client = mock.Mock()
+    client.can_paginate.return_value = False
+    access_points = [{'Name': 'alpha'}, {'Name': 'beta'}, {'Name': 'gamma'}]
+    client.list_access_points.return_value = {'AccessPointList': access_points}
+    test.patch(manager, 'get_client', lambda: client)
+
+    assert manager.resources(augment=False) == access_points
+    assert manager.get_resources(['gamma', 'missing', 'alpha'], augment=False) == [
+        {'Name': 'alpha'}, {'Name': 'gamma'}
+    ]
+    assert client.list_access_points.call_args_list == [
+        mock.call(AccountId=ACCOUNT_ID), mock.call(AccountId=ACCOUNT_ID)
+    ]
+
+
 def test_s3_directory_access_point_filter(test):
     access_point_name = 'c7n-test-cross-account-ap--use1-az4--xa-s3'
     session_factory = test.replay_flight_data(

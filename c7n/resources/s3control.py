@@ -18,6 +18,10 @@ class AccessPointDescribe(DescribeSource):
         query_params['AccountId'] = self.manager.config.account_id
         return query_params
 
+    def get_resources(self, ids, cache=True):
+        ids = set(ids)
+        return [r for r in self.resources(self.get_query_params(None)) if r['Name'] in ids]
+
     def augment(self, resources):
         client = local_session(self.manager.session_factory).client('s3control')
         results = []
