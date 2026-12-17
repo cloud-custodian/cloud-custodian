@@ -42,6 +42,7 @@ from tabulate import tabulate
 from botocore.compat import OrderedDict
 from dateutil.parser import parse as date_parse
 
+from c7n.exceptions import InvalidOutputConfig
 from c7n.executor import ThreadPoolExecutor
 from c7n.utils import local_session, dumps, jmespath_search, jmespath_compile, get_path
 
@@ -80,8 +81,21 @@ def strip_output_path(path, policy_name):
     return ''.join(path.strip('/').rpartition(policy_name)[:-1])
 
 
+def validate_report_source(output_dir):
+    for scheme, backend in (
+        ('azure://', 'Azure Blob Storage'),
+        ('gs://', 'Google Cloud Storage'),
+    ):
+        if str(output_dir).startswith(scheme):
+            raise InvalidOutputConfig(
+                f'Reports do not support {backend} sources. Use a local directory or an S3 URL.')
+
+
 def report(policies, start_date, options, output_fh, raw_output_fh=None):
     """Format a policy's extant records into a report."""
+    for policy in policies:
+        validate_report_source(policy.options.output_dir)
+
     regions = {p.options.region for p in policies}
     policy_names = {p.name for p in policies}
     formatter = Formatter(
