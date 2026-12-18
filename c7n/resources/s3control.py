@@ -12,12 +12,18 @@ from c7n.tags import universal_augment
 from c7n.actions import BaseAction
 
 
-class AccessPointDescribe(DescribeSource):
+class S3ControlAccessPointDescribe(DescribeSource):
     def get_query_params(self, query_params):
         query_params = query_params or {}
         query_params['AccountId'] = self.manager.config.account_id
         return query_params
 
+    def get_resources(self, ids, cache=True):
+        ids = set(ids)
+        return [r for r in self.resources(self.get_query_params(None)) if r['Name'] in ids]
+
+
+class AccessPointDescribe(S3ControlAccessPointDescribe):
     def augment(self, resources):
         client = local_session(self.manager.session_factory).client('s3control')
         results = []
@@ -83,14 +89,6 @@ class Delete(Action):
                 continue
 
 
-class MultiRegionAccessPointDescribe(DescribeSource):
-
-    def get_query_params(self, query_params):
-        query_params = query_params or {}
-        query_params['AccountId'] = self.manager.config.account_id
-        return query_params
-
-
 @resources.register('s3-access-point-multi')
 class MultiRegionAccessPoint(QueryResourceManager):
     class resource_type(TypeInfo):
@@ -102,7 +100,7 @@ class MultiRegionAccessPoint(QueryResourceManager):
         config_type = cfn_type = 'AWS::S3::MultiRegionAccessPoint'
         permission_prefix = 's3'
 
-    source_mapping = {'describe': MultiRegionAccessPointDescribe}
+    source_mapping = {'describe': S3ControlAccessPointDescribe}
 
 
 @MultiRegionAccessPoint.filter_registry.register('cross-account')
@@ -189,13 +187,6 @@ class DeleteStorageLens(BaseAction):
             )
 
 
-class DirectoryAccessPointDescribe(DescribeSource):
-    def get_query_params(self, query_params):
-        query_params = query_params or {}
-        query_params['AccountId'] = self.manager.config.account_id
-        return query_params
-
-
 @resources.register('s3-directory-access-point')
 class DirectoryAccessPoint(QueryResourceManager):
     class resource_type(TypeInfo):
@@ -207,7 +198,7 @@ class DirectoryAccessPoint(QueryResourceManager):
         arn_type = 'accesspoint'
         permission_prefix = 's3express'
 
-    source_mapping = {'describe': DirectoryAccessPointDescribe}
+    source_mapping = {'describe': S3ControlAccessPointDescribe}
 
 
 @DirectoryAccessPoint.filter_registry.register('cross-account')
