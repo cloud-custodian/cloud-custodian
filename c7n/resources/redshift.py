@@ -3,11 +3,12 @@
 import json
 import itertools
 
+import botocore
 from botocore.exceptions import ClientError
 from concurrent.futures import as_completed
 
 from c7n.actions import BaseAction, ModifyVpcSecurityGroupsAction
-from c7n.exceptions import PolicyValidationError
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.filters import (
     ValueFilter, AgeFilter, CrossAccountAccessFilter, Filter)
 import c7n.filters.vpc as net_filters
@@ -17,6 +18,7 @@ from c7n.manager import resources
 from c7n.resolver import ValuesFrom
 from c7n.query import QueryResourceManager, TypeInfo, RetryPageIterator
 from c7n import tags
+from c7n.vendored.distutils.version import LooseVersion
 from c7n.utils import (
     type_schema, local_session, chunks, snapshot_identifier, jmespath_search)
 from .aws import shape_validate
@@ -406,7 +408,14 @@ class SetLakehouse(BaseAction):
 
     permissions = ('redshift:ModifyLakehouseConfiguration',)
 
+    botocore_min_version = '1.41.2'
+
     def validate(self):
+        if LooseVersion(botocore.__version__) < LooseVersion(self.botocore_min_version):
+            raise PolicyValidationError(
+                "'set-lakehouse' action requires botocore version "
+                f'{self.botocore_min_version} or above. '
+                f'Installed version is {botocore.__version__}.')
         if self.data['registration'] == 'register' and not self.data.get('catalog-name'):
             raise PolicyValidationError(
                 "set-lakehouse with registration: register needs a catalog-name on %s" % (
@@ -419,12 +428,21 @@ class SetLakehouse(BaseAction):
         params = {'LakehouseRegistration': 'Register' if register else 'Deregister'}
         if register:
             params['CatalogName'] = self.data['catalog-name']
+        failed = []
         for c in clusters:
             try:
-                client.modify_lakehouse_configuration(
+                self.manager.retry(
+                    client.modify_lakehouse_configuration,
                     ClusterIdentifier=c['ClusterIdentifier'], **params)
             except client.exceptions.ClusterNotFoundFault:
                 continue
+            except ClientError as e:
+                self.log.error(
+                    "set-lakehouse failed for %s: %s", c['ClusterIdentifier'], e)
+                failed.append(c['ClusterIdentifier'])
+        if failed:
+            raise PolicyExecutionError(
+                "set-lakehouse failed for %s" % ', '.join(failed))
 
 
 @Redshift.action_registry.register('retention')

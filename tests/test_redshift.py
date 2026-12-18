@@ -10,7 +10,7 @@ from dateutil import parser
 import c7n.resources.redshift
 import c7n.filters.backup
 from botocore.client import BaseClient
-from c7n.exceptions import PolicyValidationError
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 
 
 class TestRedshift(BaseTest):
@@ -253,6 +253,33 @@ class TestRedshift(BaseTest):
         self.assertEqual(
             [(c["ClusterIdentifier"], c["LakehouseRegistration"], c["CatalogName"]) for c in calls],
             [("c7n-gone", "Register", "c7nlake"), ("c7n-plain", "Register", "c7nlake")])
+
+    def test_redshift_set_lakehouse_failure(self):
+        factory = self.replay_flight_data("test_redshift_set_lakehouse_failure")
+        calls = self.api_calls("ModifyLakehouseConfiguration")
+        p = self.load_policy(
+            {
+                "name": "redshift-deregister-lakehouse",
+                "resource": "redshift",
+                "actions": [{"type": "set-lakehouse", "registration": "deregister"}],
+            },
+            session_factory=factory,
+        )
+        with self.assertRaises(PolicyExecutionError) as e:
+            p.run()
+        self.assertIn("c7n-denied", str(e.exception))
+        self.assertEqual(
+            [c["ClusterIdentifier"] for c in calls], ["c7n-denied", "c7n-lake"])
+
+    def test_redshift_set_lakehouse_botocore_version(self):
+        with patch("c7n.resources.redshift.botocore.__version__", "1.41.1"):
+            with self.assertRaises(PolicyValidationError) as e:
+                self.load_policy({
+                    "name": "redshift-deregister-lakehouse",
+                    "resource": "redshift",
+                    "actions": [{"type": "set-lakehouse", "registration": "deregister"}],
+                })
+        self.assertIn("requires botocore version 1.41.2", str(e.exception))
 
     def test_redshift_set_lakehouse_register_needs_catalog(self):
         with self.assertRaises(PolicyValidationError):
