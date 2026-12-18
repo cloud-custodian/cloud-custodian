@@ -272,7 +272,7 @@ and here is a description of the options:
 | &#x2705;  | `queue_url`               | string           | the queue to listen to for messages                               | 
 |           | `from_address`            | string           | default from address                                              |
 |           | `endpoint_url`            | string           | SQS API URL (for use with VPC Endpoints)                          |
-|           | `contact_tags`            | array of strings | tags that we should look at for address information               |
+|           | `contact_tags`            | array of strings | tags that we should look at for address information. Required for `resource-owner`; there is no default tag |
 |           | `email_base_url`          | string           | Base URL to construct a valid email address from a resource owner |
 |           | `additional_email_headers`| object           | Additional email headers. |
 |           | `org_domain`              | string           | Domain to add to AWS usernames to construct email addresses. |
@@ -486,25 +486,26 @@ The `to` list specifies the intended recipient for the email. You can specify
 either an email address, an SNS topic, a Datadog Metric, or a special value. The special values
 are either
 
-- `resource-owner`, in which case the email will be sent to the listed
-  `OwnerContact` tag on the resource that matched the policy, or
+- `resource-owner`, in which case the email will be sent to the addresses in
+  the tags listed under `contact_tags` in your mailer config, on the resource
+  that matched the policy, or
 - `event-owner` for push-based/realtime policies that will send to the user
   that was responsible for the underlying event.
 - `priority_header` to indicate the importance of an email with [headers](https://www.chilkatsoft.com/p/p_471.asp). Different emails clients will display stars, exclamation points or flags depending on the value. Should be an string from 1 to 5.
 
-Both of these special values are best effort, i.e., if no `OwnerContact` tag is
-specified then `resource-owner` email will not be delivered, and in the case of
+Both of these special values are best effort, i.e., if `contact_tags` is not set,
+or the resource has none of those tags, then `resource-owner` email will not be delivered, and in the case of
 `event-owner` an instance role or system account will not result in an email.
 
 The optional `owner_absent_contact` list specifies email addresses to notify only if
 the `resource-owner` special option was unable to find any matching owner contact
 tags.
 
-In addition, you may choose to use a custom tag instead of the default `OwnerContact`.  In order to configure this, the mailer.yaml must be modified to include the contact_tags and the custom tag.  The `resource-owner` will now email the custom tag instead of `OwnerContact`.
+`resource-owner` has no default tag: list the tags to read in `contact_tags` in mailer.yaml. For example, to use an `OwnerContact` tag:
 
 ```yaml
 contact_tags:
-  - "custom_tag"
+  - "OwnerContact"
 ```
 
 
