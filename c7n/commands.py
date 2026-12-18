@@ -16,7 +16,7 @@ import yaml
 from yaml.constructor import ConstructorError
 
 from c7n import deprecated
-from c7n.exceptions import ClientError, PolicyValidationError
+from c7n.exceptions import ClientError, InvalidOutputConfig, PolicyValidationError
 from c7n.loader import SourceLocator
 from c7n.provider import clouds
 from c7n.policy import Policy, PolicyCollection, load as policy_load
@@ -323,8 +323,18 @@ def run(options, policies: List[Policy]) -> None:
         sys.exit(exit_code)
 
 
+def report(options):
+    from c7n.reports.csvout import validate_report_source
+    try:
+        validate_report_source(options.output_dir)
+    except InvalidOutputConfig as error:
+        print(f'Error: {error}', file=sys.stderr)
+        sys.exit(1)
+    return _report(options)
+
+
 @policy_command
-def report(options, policies):
+def _report(options, policies):
     from c7n.reports import report as do_report
     if len(policies) == 0:
         log.error('Error: must supply at least one policy')
