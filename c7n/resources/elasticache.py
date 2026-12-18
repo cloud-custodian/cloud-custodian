@@ -4,6 +4,7 @@ from datetime import datetime
 import re
 
 from concurrent.futures import as_completed
+from botocore.exceptions import ClientError
 from dateutil.tz import tzutc
 from dateutil.parser import parse
 
@@ -699,6 +700,7 @@ class RestoreSnapshot(BaseAction):
 
     def process(self, resources):
         client = local_session(self.manager.session_factory).client('elasticache')
+        error = None
         for s in resources:
             if s['SnapshotStatus'] != 'available' or s['SnapshotSource'] != 'manual':
                 continue
@@ -719,12 +721,19 @@ class RestoreSnapshot(BaseAction):
                 self.log.warning("Invalid restore tags on snapshot %s", s['SnapshotName'])
                 continue
             params.update(self.data.get('restore_options', {}))
-            if 'ReplicationGroupId' in tags:
-                self.manager.retry(client.create_replication_group, **params,
-                                   ignore_err_codes=('ReplicationGroupAlreadyExists',))
-            else:
-                self.manager.retry(client.create_cache_cluster, **params,
-                                   ignore_err_codes=('CacheClusterAlreadyExists',))
+            try:
+                if 'ReplicationGroupId' in tags:
+                    self.manager.retry(client.create_replication_group, **params,
+                                       ignore_err_codes=('ReplicationGroupAlreadyExists',))
+                else:
+                    self.manager.retry(client.create_cache_cluster, **params,
+                                       ignore_err_codes=('CacheClusterAlreadyExists',))
+            except ClientError as e:
+                error = e
+                self.log.warning("Error restoring cache from snapshot %s: %s",
+                                 s['SnapshotName'], e)
+        if error:
+            raise error
 
     def get_restore_params(self, snapshot, tags):
         params = {k: snapshot[k] for k in self.snapshot_keys if k in snapshot}

@@ -495,6 +495,35 @@ class TestElastiCacheRestore(BaseTest):
         self.restore.process([snapshot])
         self.client.create_replication_group.assert_called_once()
 
+    def test_restore_continues_after_create_error(self):
+        group = self.group_snapshot()
+        self.delete.process([self.cluster])
+        cluster = self.final_snapshot(self.client.delete_cache_cluster)
+        error = ClientError(
+            {'Error': {'Code': 'InvalidParameterCombination'}}, 'CreateReplicationGroup')
+        self.client.create_replication_group.side_effect = error
+
+        with self.assertRaises(ClientError) as raised:
+            self.restore.process([group, cluster])
+
+        self.assertIs(raised.exception, error)
+        self.client.create_cache_cluster.assert_called_once()
+
+    def test_restore_raises_last_create_error(self):
+        group = self.group_snapshot()
+        self.delete.process([self.cluster])
+        cluster = self.final_snapshot(self.client.delete_cache_cluster)
+        self.client.create_replication_group.side_effect = ClientError(
+            {'Error': {'Code': 'InvalidParameterCombination'}}, 'CreateReplicationGroup')
+        last_error = ClientError({'Error': {'Code': 'AccessDenied'}}, 'CreateCacheCluster')
+        self.client.create_cache_cluster.side_effect = last_error
+
+        with self.assertRaises(ClientError) as raised:
+            self.restore.process([group, cluster])
+
+        self.client.create_replication_group.assert_called_once()
+        self.assertIs(raised.exception, last_error)
+
     def test_skip_sharded_group(self):
         factory = self.replay_flight_data('test_elasticache_cluster_delete')
         client = factory().client('elasticache')
