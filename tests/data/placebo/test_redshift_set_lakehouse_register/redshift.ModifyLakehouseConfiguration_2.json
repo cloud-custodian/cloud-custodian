@@ -1,0 +1,14 @@
+{
+    "status_code": 200,
+    "data": {
+        "ClusterIdentifier": "c7n-plain",
+        "LakehouseRegistrationStatus": "Registering",
+        "CatalogArn": "arn:aws:glue:us-east-1:644160558196:catalog/c7nlake",
+        "ResponseMetadata": {
+            "RequestId": "7f3b1c2e-5a4d-4c8e-9b1a-2d6e0f9a8c31",
+            "HTTPStatusCode": 200,
+            "HTTPHeaders": {},
+            "RetryAttempts": 0
+        }
+    }
+}

@@ -1,0 +1,16 @@
+{
+    "status_code": 400,
+    "data": {
+        "Error": {
+            "Code": "UnsupportedOperation",
+            "Message": "Lakehouse deregistration is not supported for this cluster.",
+            "Type": "Sender"
+        },
+        "ResponseMetadata": {
+            "RequestId": "7f3b1c2e-5a4d-4c8e-9b1a-2d6e0f9a8c31",
+            "HTTPStatusCode": 400,
+            "HTTPHeaders": {},
+            "RetryAttempts": 0
+        }
+    }
+}
