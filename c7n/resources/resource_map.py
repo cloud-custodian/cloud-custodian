@@ -366,6 +366,7 @@ ResourceMap = {
   "aws.security-lake": "c7n.resources.securitylake.SecurityLakeDataLake",
   "aws.security-lake-subscriber": "c7n.resources.securitylake.SecurityLakeSubscriber",
   "aws.security-hub": "c7n.resources.securityhub.SecurityHub",
+  "aws.securityhub-automation-rule": "c7n.resources.securityhub.SecurityHubAutomationRule",
   "aws.securityhub-finding": "c7n.resources.securityhub.SecurityhubFinding",
   "aws.finding-aggregator": "c7n.resources.securityhub.SecurityHubFindingAggregator",
   "aws.finding-aggregator-v2": "c7n.resources.securityhub.SecurityHubFindingAggregatorV2",
