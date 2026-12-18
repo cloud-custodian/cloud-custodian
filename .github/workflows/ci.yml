@@ -97,7 +97,7 @@ jobs:
             docs/source/azure/resources
             docs/source/awscc/resources
             docs/source/tencentcloud/resources
-          key: sphinx-docs-${{ runner.os }}-3.11-v3-${{ hashFiles('uv.lock') }}
+          key: sphinx-docs-${{ runner.os }}-3.11-v3-${{ hashFiles('uv.lock', 'c7n/resources/**/*.py', 'tools/c7n_*/c7n_*/resources/**/*.py', 'tools/c7n_awscc/c7n_awscc/data/index.json') }}
 
       - name: Build Docs
         shell: bash
@@ -118,7 +118,7 @@ jobs:
             docs/source/azure/resources
             docs/source/awscc/resources
             docs/source/tencentcloud/resources
-          key: sphinx-docs-${{ runner.os }}-3.11-v3-${{ hashFiles('uv.lock') }}
+          key: sphinx-docs-${{ runner.os }}-3.11-v3-${{ hashFiles('uv.lock', 'c7n/resources/**/*.py', 'tools/c7n_*/c7n_*/resources/**/*.py', 'tools/c7n_awscc/c7n_awscc/data/index.json') }}
 
       - name: Deploy Docs
         if: ${{ github.event_name == 'push' }}
