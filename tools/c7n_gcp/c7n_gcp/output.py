@@ -32,6 +32,8 @@ from c7n.output import (
     LogOutput)
 from c7n.utils import local_session
 
+from c7n_gcp.client import get_default_project
+
 
 @metrics_outputs.register('gcp')
 class StackDriverMetrics(Metrics):
@@ -177,6 +179,12 @@ class GCPStorageOutput(BlobOutput):
     def __init__(self, ctx, config=None):
         super().__init__(ctx, config)
         self.bucket = Bucket(StorageClient(), self.bucket)
+
+    def get_output_vars(self):
+        variables = super().get_output_vars()
+        if self.ctx.policy.provider_name == 'gcp' and not variables['account_id']:
+            variables['account_id'] = get_default_project() or variables['account_id']
+        return variables
 
     def upload_file(self, path, key):
         blob = self.bucket.blob(key)
