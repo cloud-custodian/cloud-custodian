@@ -1,6 +1,15 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import datetime
+from unittest.mock import Mock
+
+from botocore.exceptions import ClientError
+
+from c7n.exceptions import PolicyValidationError
+from c7n.resources import elasticache
+from c7n.resources.aws import shape_validate
 from c7n.resources.elasticache import _cluster_eligible_for_snapshot, _parse_engine_version
+from c7n.testing import mock_datetime_now
 
 from .common import BaseTest
 
@@ -298,6 +307,19 @@ class TestElastiCacheCluster(BaseTest):
         tags = client.list_tags_for_resource(ResourceName=arn)
         self.assertFalse("maid_status" in tags)
 
+    def test_delete_snapshot_permissions(self):
+        for options, snapshot, tagging in (
+                ({}, True, False),
+                ({'copy-restore-info': True}, True, True),
+                ({'skip-snapshot': True}, False, False)):
+            with self.subTest(options=options):
+                policy = self.load_policy({
+                    'name': 'cache-delete', 'resource': 'cache-cluster',
+                    'actions': [{'type': 'delete', **options}]})
+                permissions = policy.get_permissions()
+                self.assertEqual('elasticache:CreateSnapshot' in permissions, snapshot)
+                self.assertEqual('elasticache:AddTagsToResource' in permissions, tagging)
+
     def test_elasticache_cluster_delete(self):
         session_factory = self.replay_flight_data("test_elasticache_cluster_delete")
         log_output = self.capture_logging('custodian.actions')
@@ -378,6 +400,198 @@ class TestElastiCacheSubnetGroup(BaseTest):
         self.assertEqual(len(resources), 1)
 
 
+class TestElastiCacheRestore(BaseTest):
+
+    def setUp(self):
+        super().setUp()
+        self.client = Mock()
+        session = Mock()
+        session.client.return_value = self.client
+        self.patch(elasticache, 'local_session', lambda factory: session)
+        self.cluster = {
+            'CacheClusterId': 'myec-001', 'CacheClusterStatus': 'available',
+            'Engine': 'redis', 'CacheNodeType': 'cache.t3.small',
+            'SecurityGroups': [{'SecurityGroupId': 'sg-123'}],
+            'ARN': 'arn:aws:elasticache:us-east-1:123456789012:cluster:myec-001'}
+        self.delete = self.load_policy({
+            'name': 'elasticache-offhours-delete', 'resource': 'cache-cluster',
+            'filters': [{'type': 'offhour', 'offhour': 20, 'default_tz': 'et'}],
+            'actions': [{'type': 'delete', 'copy-restore-info': True}]},
+            validate=True).resource_manager.actions[0]
+        self.patch(self.delete, 'fetch_global_ds_rpgs', lambda: set())
+        self.restore = self.load_policy({
+            'name': 'elasticache-onhours-restore', 'resource': 'cache-snapshot',
+            'filters': [{'type': 'latest', 'automatic': False},
+                        {'type': 'onhour', 'onhour': 7, 'default_tz': 'et'}],
+            'actions': [{'type': 'restore', 'restore_options': {
+                'CacheNodeType': 'cache.t3.small'}}]}, validate=True).resource_manager.actions[0]
+
+    def final_snapshot(self, delete):
+        factory = self.replay_flight_data('test_elasticache_snapshot')
+        snapshots = factory().client('elasticache').describe_snapshots()['Snapshots']
+        snapshot = next(s for s in snapshots if s['SnapshotName'].startswith('final-'))
+        # The recorded Redis 3.2.4 snapshot predates TLS and RBAC support.
+        snapshot.update(EngineVersion='7.1', CacheParameterGroupName='default.redis7')
+        snapshot['SnapshotName'] = delete.call_args.kwargs['FinalSnapshotIdentifier']
+        snapshot['Tags'] = self.client.add_tags_to_resource.call_args.kwargs['Tags'] + [
+            {'Key': 'maid_offhours', 'Value': 'on'}, {'Key': 'aws:reserved', 'Value': 'v'}]
+        return snapshot
+
+    def test_standalone(self):
+        self.cluster['Tags'] = [{'Key': 'maid_offhours', 'Value': 'on'}]
+        with mock_datetime_now(datetime.datetime(2025, 1, 6, 20), datetime):
+            self.delete.process(self.delete.manager.filter_resources([self.cluster]))
+        snapshot = self.final_snapshot(self.client.delete_cache_cluster)
+        with mock_datetime_now(datetime.datetime(2025, 1, 7, 7), datetime):
+            self.restore.process(self.restore.manager.filter_resources([snapshot]))
+        params = self.client.create_cache_cluster.call_args.kwargs
+        shape_validate(params, 'CreateCacheClusterMessage', 'elasticache')
+        self.assertEqual(params['CacheClusterId'], 'myec-001')
+        self.assertEqual(params['SnapshotName'], snapshot['SnapshotName'])
+        self.assertEqual(params['CacheNodeType'], 'cache.t3.small')
+        self.assertEqual(params['CacheSubnetGroupName'], 'msg')
+        self.assertEqual(params['SecurityGroupIds'], ['sg-123'])
+        self.assertEqual(params['Tags'], [{'Key': 'maid_offhours', 'Value': 'on'}])
+        self.client.create_replication_group.assert_not_called()
+        self.client.create_cache_cluster.side_effect = ClientError(
+            {'Error': {'Code': 'CacheClusterAlreadyExists'}}, 'CreateCacheCluster')
+        self.restore.process([snapshot])
+
+    def group_snapshot(self):
+        factory = self.replay_flight_data('test_elasticache_cluster_delete')
+        client = factory().client('elasticache')
+        group = client.describe_replication_groups()['ReplicationGroups'][0]
+        group.update(ClusterEnabled=False, TransitEncryptionEnabled=True,
+                     TransitEncryptionMode='required', UserGroupIds=['users'])
+        self.client.describe_replication_groups.return_value = {'ReplicationGroups': [group]}
+        clusters = client.describe_cache_clusters()['CacheClusters']
+        self.delete.process(clusters)
+        self.client.add_tags_to_resource.assert_called_once()
+        self.assertEqual(self.client.add_tags_to_resource.call_args.kwargs['ResourceName'],
+                         group['ARN'])
+        self.client.delete_replication_group.assert_called_once()
+        return self.final_snapshot(self.client.delete_replication_group)
+
+    def test_replication_group(self):
+        snapshot = self.group_snapshot()
+        tags = {t['Key']: t['Value'] for t in snapshot['Tags']}
+        self.assertEqual(tags['c7n:restore:NumCacheClusters'], '3')
+        self.assertNotIn('c7n:restore:MemberClusters', tags)
+        self.restore.process([snapshot])
+        params = self.client.create_replication_group.call_args.kwargs
+        shape_validate(params, 'CreateReplicationGroupMessage', 'elasticache')
+        self.assertEqual(params['EngineVersion'], '7.1')
+        self.assertEqual(params['CacheParameterGroupName'], 'default.redis7')
+        self.assertEqual(params['TransitEncryptionMode'], 'required')
+        self.assertEqual(params['ReplicationGroupId'], 'myec')
+        self.assertEqual(params['NumCacheClusters'], 3)
+        self.assertEqual(params['SnapshotRetentionLimit'], 1)
+        self.assertEqual(params['UserGroupIds'], ['users'])
+        self.assertTrue(params['MultiAZEnabled'])
+        self.assertTrue(params['TransitEncryptionEnabled'])
+        self.client.create_cache_cluster.assert_not_called()
+        snapshot['Tags'] = [t for t in snapshot['Tags']
+                            if t['Key'] != 'c7n:restore:UserGroupIds']
+        self.restore.process([snapshot])
+        self.client.create_replication_group.assert_called_once()
+
+    def test_skip_sharded_group(self):
+        factory = self.replay_flight_data('test_elasticache_cluster_delete')
+        client = factory().client('elasticache')
+        self.client.describe_replication_groups.return_value = client.describe_replication_groups()
+        self.delete.process(client.describe_cache_clusters()['CacheClusters'])
+        self.client.add_tags_to_resource.assert_not_called()
+        self.client.delete_replication_group.assert_not_called()
+
+    def test_latest_keeps_standalone_after_cluster_id_reuse(self):
+        a = self.group_snapshot()
+        b = dict(a, SnapshotName='other', ReplicationGroupId='other', Tags=[],
+                 NodeSnapshots=[{'SnapshotCreateTime': '2025-01-02'}])
+        standalone = dict(a, SnapshotName='standalone', Tags=[
+            {'Key': 'c7n:restore:SnapshotName', 'Value': 'standalone'},
+            {'Key': 'c7n:restore:CacheClusterId', 'Value': a['CacheClusterId']},
+            {'Key': 'c7n:restore:SecurityGroupIds', 'Value': 'sg-123'},
+            {'Key': 'c7n:restore:TransitEncryptionEnabled', 'Value': 'False'}],
+            NodeSnapshots=[{'SnapshotCreateTime': '2025-01-03'}])
+        latest = self.restore.manager.filters[0]
+        self.assertCountEqual(latest.process([a, b, standalone]), [a, b, standalone])
+        missing = dict(a, SnapshotName='missing', Tags=[],
+                       NodeSnapshots=[{'SnapshotCreateTime': '2025-01-02'}])
+        selected = latest.process([a, missing, standalone])
+        self.assertEqual(selected, [standalone])
+        self.restore.process(selected)
+        self.client.create_cache_cluster.assert_called_once()
+        self.client.create_replication_group.assert_not_called()
+
+    def test_latest_skips_older_groups_when_tags_missing(self):
+        a = self.group_snapshot()
+        b = dict(a, SnapshotName='other', ReplicationGroupId='other',
+                 Tags=[dict(t, Value='other') if t['Key'] in (
+                     'c7n:restore:SnapshotName', 'c7n:restore:ReplicationGroupId')
+                     else t for t in a['Tags']],
+                 NodeSnapshots=[{'SnapshotCreateTime': '2025-01-02'}])
+        missing = dict(a, SnapshotName='unknown', Tags=[],
+                       NodeSnapshots=[{'SnapshotCreateTime': '2025-01-03'}])
+        for snapshots in ([a, b, missing], [missing, b, a]):
+            with mock_datetime_now(datetime.datetime(2025, 1, 8, 7), datetime):
+                selected = self.restore.manager.filter_resources(snapshots)
+            self.assertEqual(selected, [])
+            self.restore.process(selected)
+        self.client.create_replication_group.assert_not_called()
+
+    def test_restore_skips_conflicting_group(self):
+        snapshot = self.group_snapshot()
+        snapshot['ReplicationGroupId'] = 'other'
+        selected = self.restore.manager.filters[0].process([snapshot])
+        self.assertEqual(selected, [snapshot])
+        self.restore.process(selected)
+        self.client.create_replication_group.assert_not_called()
+        self.client.create_cache_cluster.assert_not_called()
+
+    def test_latest_missing_tags(self):
+        old = self.group_snapshot()
+        new = dict(old, SnapshotName='new', Tags=[],
+                   NodeSnapshots=[{'SnapshotCreateTime': '2025-01-07'}])
+        latest = self.restore.manager.filters[0]
+        for snapshots in ([old, new], [new, old]):
+            self.assertEqual(latest.process(snapshots), [new])
+            with mock_datetime_now(datetime.datetime(2025, 1, 8, 7), datetime):
+                selected = self.restore.manager.filter_resources(snapshots)
+            self.assertEqual(selected, [])
+            self.restore.process(selected)
+        self.client.create_replication_group.assert_not_called()
+        self.client.create_cache_cluster.assert_not_called()
+
+    def test_latest_ignores_historical_primary(self):
+        old = self.group_snapshot()
+        current = dict(old, CacheClusterId='myec-002', SnapshotName='current',
+                       NodeSnapshots=[{'SnapshotCreateTime': '2025-01-06'}])
+        missing = dict(old, SnapshotName='unknown', Tags=[],
+                       NodeSnapshots=[{'SnapshotCreateTime': '2025-01-07'}])
+        latest = self.restore.manager.filters[0]
+        # Retaining a backup from a previous primary must not change the result.
+        for snapshots in ([current, missing], [old, current, missing], [missing, current, old]):
+            self.assertCountEqual(latest.process(snapshots), [current, missing])
+
+    def test_restore_skips_incomplete_snapshots(self):
+        self.delete.process([self.cluster])
+        s = self.final_snapshot(self.client.delete_cache_cluster)
+        self.restore.process([dict(s, Tags=[]), dict(s, SnapshotStatus='creating'),
+                              dict(s, SnapshotSource='automated'),
+                              dict(s, SnapshotName='copy'), dict(s, Tags=s['Tags'][:1])])
+        self.client.create_cache_cluster.assert_not_called()
+        self.client.create_replication_group.assert_not_called()
+
+    def test_delete_requires_restore_info(self):
+        self.delete.process([dict(self.cluster, **override) for override in (
+            {'Engine': 'memcached'}, {'AuthTokenEnabled': True}, {'SecurityGroups': []})])
+        self.client.add_tags_to_resource.assert_not_called()
+        self.client.add_tags_to_resource.side_effect = RuntimeError('tag quota')
+        with self.assertRaises(RuntimeError):
+            self.delete.process([self.cluster])
+        self.client.delete_cache_cluster.assert_not_called()
+
+
 class TestElastiCacheSnapshot(BaseTest):
 
     def test_elasticache_snapshot(self):
@@ -388,6 +602,62 @@ class TestElastiCacheSnapshot(BaseTest):
         )
         resources = p.run()
         self.assertEqual(len(resources), 4)
+
+    def test_restore_validation(self):
+        with self.assertRaises(PolicyValidationError):
+            self.load_policy({'name': 'invalid', 'resource': 'cache-cluster', 'actions': [
+                {'type': 'delete', 'skip-snapshot': True, 'copy-restore-info': True}]})
+        with self.assertRaises(PolicyValidationError):
+            self.load_policy({'name': 'invalid', 'resource': 'cache-snapshot',
+                              'actions': ['restore']})
+        with self.assertRaises(PolicyValidationError):
+            self.load_policy({'name': 'invalid', 'resource': 'cache-snapshot',
+                              'filters': ['latest'], 'actions': [
+                                  {'type': 'restore', 'restore_options': {'SnapshotName': 'old'}}]})
+        for nested in ({'not': ['latest']}, {'or': ['latest', {'Engine': 'redis'}]}):
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({'name': 'invalid', 'resource': 'cache-snapshot',
+                                  'filters': [nested], 'actions': ['restore']})
+        self.load_policy({'name': 'valid', 'resource': 'cache-snapshot',
+                          'filters': [{'Engine': 'redis'}, 'latest'], 'actions': ['restore']})
+
+    def test_latest(self):
+        latest = elasticache.LatestSnapshot({'automatic': False})
+
+        def snapshot(name, day, source='manual'):
+            return {'ReplicationGroupId': name, 'SnapshotName': name, 'SnapshotSource': source,
+                    'NodeSnapshots': [{'SnapshotCreateTime': '2025-01-0%d' % day}]}
+
+        old, new = snapshot('myec', 1), snapshot('myec', 2)
+        other, auto = snapshot('other', 1), snapshot('myec', 3, 'automated')
+        self.assertEqual(latest.process([new, other, old, auto]), [new, other])
+        self.assertEqual(elasticache.LatestSnapshot({}).process([new, auto]), [auto])
+        self.assertEqual(latest.process([old, dict(new, NodeSnapshots=[{}]), other]), [other])
+
+    def test_latest_prefers_snapshot_group(self):
+        latest = elasticache.LatestSnapshot({'automatic': False})
+
+        def snapshot(cluster, group, day):
+            return {'CacheClusterId': cluster, 'SnapshotSource': 'manual',
+                    'Tags': [{'Key': 'c7n:restore:ReplicationGroupId', 'Value': group}],
+                    'NodeSnapshots': [{'SnapshotCreateTime': '2025-01-0%d' % day}]}
+
+        # Cluster x was reused. The AWS group ID on the newest snapshot
+        # also takes precedence over its conflicting restore tag.
+        a = snapshot('x', 'a', 1)
+        b = snapshot('x', 'b', 2)
+        newest = dict(snapshot('y', 'a', 3), ReplicationGroupId='b')
+        for snapshots in ([a, b, newest], [b, a, newest], [newest, b, a]):
+            self.assertCountEqual(latest.process(snapshots), [a, newest])
+
+    def test_latest_by_cluster(self):
+        factory = self.replay_flight_data('test_elasticache_snapshot')
+        policy = self.load_policy({'name': 'latest', 'resource': 'cache-snapshot',
+                                   'filters': ['latest']}, session_factory=factory)
+        snapshots = policy.run()
+        self.assertEqual(len(snapshots), 3)
+        names = {s['CacheClusterId']: s['SnapshotName'] for s in snapshots}
+        self.assertEqual(names['myec-001'], 'final-myec-2017-06-23')
 
     def test_elasticache_snapshot_age_filter(self):
         factory = self.replay_flight_data("test_elasticache_snapshot")
