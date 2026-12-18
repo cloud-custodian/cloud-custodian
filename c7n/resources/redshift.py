@@ -337,6 +337,13 @@ class Delete(BaseAction):
     permissions = ('redshift:DeleteCluster',)
 
     def process(self, clusters):
+        registered = [c['ClusterIdentifier'] for c in clusters
+                      if c.get('LakehouseRegistrationStatus')]
+        if registered:
+            self.log.warning(
+                "Skipping clusters registered with a lakehouse, deregister them first: %s",
+                ', '.join(registered))
+            clusters = [c for c in clusters if not c.get('LakehouseRegistrationStatus')]
         with self.executor_factory(max_workers=2) as w:
             futures = []
             for db_set in chunks(clusters, size=5):
@@ -363,10 +370,61 @@ class Delete(BaseAction):
             except ClientError as e:
                 if e.response['Error']['Code'] == "InvalidClusterState":
                     self.log.warning(
-                        "Cannot delete cluster when not 'Available' state: %s",
-                        db['ClusterIdentifier'])
+                        "Cannot delete cluster %s: %s",
+                        db['ClusterIdentifier'], e.response['Error'].get('Message', ''))
                     continue
                 raise
+
+
+@Redshift.action_registry.register('set-lakehouse')
+class SetLakehouse(BaseAction):
+    """Register a cluster with Amazon Redshift federated permissions, or deregister it
+
+    A cluster registered with a lakehouse cannot be deleted until it is
+    deregistered, which takes a while, so run this ahead of a ``delete``.
+
+    :example:
+
+    .. code-block:: yaml
+
+            policies:
+              - name: redshift-deregister-lakehouse
+                resource: redshift
+                filters:
+                  - LakehouseRegistrationStatus: present
+                  - "tag:delete-me": present
+                actions:
+                  - type: set-lakehouse
+                    registration: deregister
+    """
+
+    schema = type_schema(
+        'set-lakehouse',
+        required=['registration'],
+        registration={'enum': ['register', 'deregister']},
+        **{'catalog-name': {'type': 'string'}})
+
+    permissions = ('redshift:ModifyLakehouseConfiguration',)
+
+    def validate(self):
+        if self.data['registration'] == 'register' and not self.data.get('catalog-name'):
+            raise PolicyValidationError(
+                "set-lakehouse with registration: register needs a catalog-name on %s" % (
+                    self.manager.data,))
+        return self
+
+    def process(self, clusters):
+        client = local_session(self.manager.session_factory).client('redshift')
+        register = self.data['registration'] == 'register'
+        params = {'LakehouseRegistration': 'Register' if register else 'Deregister'}
+        if register:
+            params['CatalogName'] = self.data['catalog-name']
+        for c in clusters:
+            try:
+                client.modify_lakehouse_configuration(
+                    ClusterIdentifier=c['ClusterIdentifier'], **params)
+            except client.exceptions.ClusterNotFoundFault:
+                continue
 
 
 @Redshift.action_registry.register('retention')
