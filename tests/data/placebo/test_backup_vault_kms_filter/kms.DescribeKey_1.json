@@ -3,42 +3,32 @@
     "data": {
         "KeyMetadata": {
             "AWSAccountId": "644160558196",
-            "KeyId": "8d56db16-21c6-412f-b949-7a012e11ee6e",
-            "Arn": "arn:aws:kms:us-east-1:644160558196:key/8d56db16-21c6-412f-b949-7a012e11ee6e",
+            "KeyId": "944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+            "Arn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
             "CreationDate": {
                 "__class__": "datetime",
-                "year": 2019,
+                "year": 2025,
                 "month": 11,
-                "day": 19,
-                "hour": 11,
-                "minute": 42,
-                "second": 20,
-                "microsecond": 817000
+                "day": 6,
+                "hour": 10,
+                "minute": 33,
+                "second": 5,
+                "microsecond": 198000
             },
             "Enabled": true,
-            "Description": "Default master key that protects my Backup data when no other key is defined",
+            "Description": "Default key that protects my Backup data when no other key is defined",
             "KeyUsage": "ENCRYPT_DECRYPT",
             "KeyState": "Enabled",
             "Origin": "AWS_KMS",
             "KeyManager": "AWS",
             "CustomerMasterKeySpec": "SYMMETRIC_DEFAULT",
+            "KeySpec": "SYMMETRIC_DEFAULT",
             "EncryptionAlgorithms": [
                 "SYMMETRIC_DEFAULT"
-            ]
+            ],
+            "MultiRegion": false,
+            "CurrentKeyMaterialId": "68ac64c02619769f91f65490520ef7ddfcba83d49b52c2d0bc2c665109ccd627"
         },
-        "ResponseMetadata": {
-            "RequestId": "e776b683-a7b9-4ca1-8591-f0d86fa1b42a",
-            "HTTPStatusCode": 200,
-            "HTTPHeaders": {
-                "x-amzn-requestid": "e776b683-a7b9-4ca1-8591-f0d86fa1b42a",
-                "cache-control": "no-cache, no-store, must-revalidate, private",
-                "expires": "0",
-                "pragma": "no-cache",
-                "date": "Tue, 3 Mar 2020 22:43:28 GMT",
-                "content-type": "application/x-amz-json-1.1",
-                "content-length": "495"
-            },
-            "RetryAttempts": 0
-        }
+        "ResponseMetadata": {}
     }
 }

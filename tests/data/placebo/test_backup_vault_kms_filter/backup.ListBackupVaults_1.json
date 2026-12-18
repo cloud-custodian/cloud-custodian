@@ -1,35 +1,64 @@
 {
     "status_code": 200,
     "data": {
-        "ResponseMetadata": {
-            "RequestId": "bd57a2f5-7b66-458b-a7da-781637495119",
-            "HTTPStatusCode": 200,
-            "HTTPHeaders": {
-                "content-type": "application/json",
-                "date": "Tue, 3 Mar 2020 22:43:28 GMT",
-                "x-amzn-requestid": "bd57a2f5-7b66-458b-a7da-781637495119",
-                "content-length": "332",
-                "connection": "keep-alive"
-            },
-            "RetryAttempts": 0
-        },
+        "ResponseMetadata": {},
         "BackupVaultList": [
             {
                 "BackupVaultName": "Default",
                 "BackupVaultArn": "arn:aws:backup:us-east-1:644160558196:backup-vault:Default",
+                "VaultType": "BACKUP_VAULT",
                 "CreationDate": {
                     "__class__": "datetime",
-                    "year": 2019,
+                    "year": 2025,
                     "month": 11,
-                    "day": 19,
-                    "hour": 11,
-                    "minute": 42,
-                    "second": 20,
-                    "microsecond": 907000
+                    "day": 6,
+                    "hour": 10,
+                    "minute": 33,
+                    "second": 5,
+                    "microsecond": 516000
                 },
-                "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/8d56db16-21c6-412f-b949-7a012e11ee6e",
+                "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
                 "CreatorRequestId": "Default",
-                "NumberOfRecoveryPoints": 35
+                "NumberOfRecoveryPoints": 2,
+                "Locked": false
+            },
+            {
+                "BackupVaultName": "aws/efs/automatic-backup-vault",
+                "BackupVaultArn": "arn:aws:backup:us-east-1:644160558196:backup-vault:aws/efs/automatic-backup-vault",
+                "VaultType": "BACKUP_VAULT",
+                "CreationDate": {
+                    "__class__": "datetime",
+                    "year": 2025,
+                    "month": 12,
+                    "day": 11,
+                    "hour": 13,
+                    "minute": 43,
+                    "second": 29,
+                    "microsecond": 359000
+                },
+                "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+                "CreatorRequestId": "aws/efs/automatic-backup-644160558196-us-east-1",
+                "NumberOfRecoveryPoints": 35,
+                "Locked": false
+            },
+            {
+                "BackupVaultName": "c7n-test-deciding-foal",
+                "BackupVaultArn": "arn:aws:backup:us-east-1:644160558196:backup-vault:c7n-test-deciding-foal",
+                "VaultType": "BACKUP_VAULT",
+                "CreationDate": {
+                    "__class__": "datetime",
+                    "year": 2026,
+                    "month": 12,
+                    "day": 15,
+                    "hour": 13,
+                    "minute": 32,
+                    "second": 54,
+                    "microsecond": 594000
+                },
+                "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+                "CreatorRequestId": "280cd77b-fc50-4a7f-9cd7-58ec08164e7c",
+                "NumberOfRecoveryPoints": 0,
+                "Locked": false
             }
         ]
     }
