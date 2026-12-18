@@ -93,7 +93,8 @@ Example 1: Tagging Resources Based on CSV
 Example 2: Multi-Environment Configuration
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Use string interpolation with ``{account_id}`` and ``{region}``:
+Use the :ref:`policy variables <policy_variables>` ``{account_id}`` and
+``{region}``:
 
 .. code-block:: yaml
 

@@ -216,6 +216,18 @@ accounts:
     charge_code: xyz
 ```
 
+A top-level `vars` section in the config file sets variables for every
+account. An account's own `vars` win over it.
+
+```yaml
+vars:
+  charge_code: shared
+accounts:
+- account_id: '123123123123'
+  name: account-1
+  role: arn:aws:iam::123123123123:role/CloudCustodian
+```
+
 Example of using in a policy file:
 
 ```yaml
@@ -225,6 +237,28 @@ policies:
    filters:
       - "tag:CostCenter": "{charge_code}"
 ```
+
+If an account does not define a variable, c7n-org leaves the policy string that
+uses it as written. Give the variable a default for those accounts, either inline or in
+a `var-defaults` block on the policy. A variable from the config file, from
+the account or the top level, always wins over a default.
+
+```yaml
+policies:
+ - name: ec2-check-tag
+   resource: aws.ec2
+   var-defaults:
+     environments: [dev, prod]
+   filters:
+      - "tag:CostCenter": "{charge_code|unknown}"
+      - type: value
+        key: "tag:Environment"
+        op: in
+        value: "{environments}"
+```
+
+See [Policy variables](https://cloudcustodian.io/docs/quickstart/advanced.html#policy-variables)
+for the standard variables and the rules for defaults.
 
 Another enhancement for `c7n-org run-script` is to support a few vars in the script arg.
 The available vars are `account`, `account_id`, `region` and `output_dir`.
@@ -260,7 +294,7 @@ c7n-org validate -c accounts.yml -u policies.yml --per-account
 
 In per-account mode, c7n-org validates that policy variables can be expanded
 correctly for each account, catching issues like missing variable definitions
-that would only appear at runtime.
+that would only appear at runtime. A variable with a default is not reported as missing.
 
 You can filter which policies and accounts to validate using the same flags
 as the `run` command:
