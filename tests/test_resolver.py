@@ -583,3 +583,34 @@ class UrlValueTest(BaseTest):
         self.assertEqual(values.get_values(), {"east-resource"})
         self.assertEqual(cache.saves, 1)
         self.assertEqual(cache.gets, 3)
+
+    def test_values_from_url_with_query_and_fragment(self):
+        values = self.get_values_from(
+            {"url": "s3://bucket/data.csv?region=us-east-1", "expr": 0},
+            "a,b\n1,2\n",
+        )
+        self.assertEqual(values.get_values(), {"a", "1"})
+
+        values = self.get_values_from(
+            {"url": "https://example.com/items.json?token=abc#v1", "expr": "[].id"},
+            json.dumps([{"id": "i-1"}, {"id": "i-2"}]),
+        )
+        self.assertEqual(values.get_values(), {"i-1", "i-2"})
+
+    def test_values_from_url_with_extension_only_in_query(self):
+        values = self.get_values_from(
+            {"url": "https://example.com/download.php?file=data.csv", "expr": 0},
+            "a,b\n1,2\n",
+        )
+        self.assertEqual(values.get_values(), {"a", "1"})
+
+        values = self.get_values_from(
+            {"url": "https://example.com/download?file=items.json", "expr": "[].id"},
+            json.dumps([{"id": "i-1"}, {"id": "i-2"}]),
+        )
+        self.assertEqual(values.get_values(), {"i-1", "i-2"})
+
+    def test_values_from_url_unsupported_extension(self):
+        values = self.get_values_from(
+            {"url": "https://example.com/data.xml?version=1.2"}, "")
+        self.assertRaises(ValueError, values.get_values)
