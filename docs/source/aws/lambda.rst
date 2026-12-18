@@ -127,7 +127,8 @@ function that gets deployed. In such scenario it is not required to
 specify the role attribute in the config block for mode. However, if
 you are not using the --assume option, then it is required to add role
 in the config-block of mode. When specifying role {account_id} is runtime
-substituted so a policy can be used across accounts.
+substituted so a policy can be used across accounts. See
+:ref:`policy_variables`.
 
 .. code-block:: yaml
 

@@ -289,6 +289,26 @@ resource "aws_cloudwatch_log_group" "yada" {
     assert len(results) == 1
 
 
+def test_env_interpolate_with_default(policy_env, test):
+    policy_env.write_tf("""
+resource "aws_cloudwatch_log_group" "yada" {
+  name = "Bar"
+}
+        """)
+    policy_env.write_policy(
+        {
+            "name": "check-env-default",
+            "resource": "terraform.aws_cloudwatch_log_group",
+            "filters": [{"name": "{env[C7N_LEFT_LOG_GROUP]|Bar}"}],
+        }
+    )
+    test.change_environment(C7N_LEFT_LOG_GROUP=None)
+    assert len(policy_env.run()) == 1
+
+    test.change_environment(C7N_LEFT_LOG_GROUP="Baz")
+    assert len(policy_env.run()) == 0
+
+
 def test_value_from_with_env_interpolate(policy_env, test):
     policy_env.write_tf("""
 resource "aws_cloudwatch_log_group" "yada" {

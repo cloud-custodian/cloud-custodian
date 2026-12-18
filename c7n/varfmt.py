@@ -1,15 +1,40 @@
+import re
 from string import Formatter
 from c7n.utils import DeferredFormatString
 
+# An inline default, as in {name|default}. The name is an identifier with
+# optional .attr or [key] lookups, as in {env[REPO]|local}. Other text
+# with a pipe in braces, such as a CloudWatch filter pattern, does not match
+# and keeps its current handling.
+INLINE_DEFAULT = re.compile(
+    r'^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\])*)\|(.*)$',
+    re.DOTALL)
+
 
 class VarFormat(Formatter):
-    """Behaves exactly like the stdlib formatter, with one additional behavior.
+    """Behaves like the stdlib formatter, with two additional behaviors.
 
-    when a string has no format_spec and only contains a single expression,
+    When a string has no format_spec and only contains a single expression,
     retain the type of the source object.
+
+    A field can give a default for a missing variable as ``{name|default}``.
+    The name can use lookups, as in ``{env[REPO]|local}``. The default applies
+    when the variable, key, index or attribute is missing. The default is a
+    string. It ends at the first ``:`` or ``!``, which start a format spec or
+    conversion as usual.
 
     inspired by https://pypyr.io/docs/substitutions/format-string/
     """
+
+    def get_field(self, field_name, args, kwargs):
+        match = INLINE_DEFAULT.match(field_name)
+        if not match:
+            return super().get_field(field_name, args, kwargs)
+        name, default = match.groups()
+        try:
+            return super().get_field(name, args, kwargs)
+        except (KeyError, IndexError, AttributeError):
+            return default, name
 
     def _vformat(
         self, format_string, args, kwargs, used_args, recursion_depth, auto_arg_index=0

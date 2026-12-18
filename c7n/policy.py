@@ -1321,12 +1321,24 @@ class Policy:
         """
         # format string values returns a copy
         var_fmt = VarFormat()
+
+        # Policy var-defaults fill in variables that the caller did not supply.
+        # They can refer to the caller's variables, but not to each other.
+        defaults = self.data.get('var-defaults')
+        if defaults:
+            defaults = utils.format_string_values(
+                defaults, formatter=var_fmt.format, **variables)
+            variables = {**defaults, **variables}
+
         updated = utils.format_string_values(
             self.data, formatter=var_fmt.format, **variables)
 
         # Several keys should only be expanded at runtime, perserve them.
         if 'member-role' in updated.get('mode', {}):
             updated['mode']['member-role'] = self.data['mode']['member-role']
+        # Keep the defaults as written, so expanding again gives the same result.
+        if 'var-defaults' in self.data:
+            updated['var-defaults'] = self.data['var-defaults']
 
         # Update ourselves in place
         self.data = updated

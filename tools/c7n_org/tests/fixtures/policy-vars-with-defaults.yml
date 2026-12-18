@@ -1,0 +1,11 @@
+policies:
+  - name: vars-with-defaults
+    resource: ec2
+    var-defaults:
+      cost_center: unassigned
+    filters:
+      - tag:CostCenter: "{cost_center}"
+    actions:
+      - type: tag
+        key: Environment
+        value: "{environment|unknown}"
