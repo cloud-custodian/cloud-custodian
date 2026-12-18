@@ -233,6 +233,27 @@ class TestRedshift(BaseTest):
         self.assertEqual(
             calls, [{"ClusterIdentifier": "c7n-lake", "LakehouseRegistration": "Deregister"}])
 
+    def test_redshift_set_lakehouse_register(self):
+        factory = self.replay_flight_data("test_redshift_set_lakehouse_register")
+        calls = self.api_calls("ModifyLakehouseConfiguration")
+        p = self.load_policy(
+            {
+                "name": "redshift-register-lakehouse",
+                "resource": "redshift",
+                "actions": [{
+                    "type": "set-lakehouse",
+                    "registration": "register",
+                    "catalog-name": "c7nlake",
+                }],
+            },
+            session_factory=factory,
+        )
+        resources = p.run()
+        self.assertEqual(len(resources), 2)
+        self.assertEqual(
+            [(c["ClusterIdentifier"], c["LakehouseRegistration"], c["CatalogName"]) for c in calls],
+            [("c7n-gone", "Register", "c7nlake"), ("c7n-plain", "Register", "c7nlake")])
+
     def test_redshift_set_lakehouse_register_needs_catalog(self):
         with self.assertRaises(PolicyValidationError):
             self.load_policy({
