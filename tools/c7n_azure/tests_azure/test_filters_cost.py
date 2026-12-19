@@ -140,3 +140,67 @@ class CostFilterTest(BaseTest):
         }
         cost = namedtuple("Cost", cost.keys())(*cost.values())
         return cost
+
+    def test_cost_type_schema_validation(self):
+        from c7n.exceptions import PolicyValidationError
+
+        for cost_type in ('ActualCost', 'AmortizedCost'):
+            p = self.load_policy({
+                'name': f'test-cost-{cost_type.lower()}',
+                'resource': 'azure.vm',
+                'filters': [
+                    {'type': 'cost', 'timeframe': 'MonthToDate', 'cost-type': cost_type,
+                     'op': 'gt', 'value': 10}
+                ]
+            }, validate=True)
+            self.assertTrue(p)
+
+        with self.assertRaises(PolicyValidationError):
+            self.load_policy({
+                'name': 'test-cost-invalid-type',
+                'resource': 'azure.vm',
+                'filters': [
+                    {'type': 'cost', 'timeframe': 'MonthToDate', 'cost-type': 'InvalidCost',
+                     'op': 'gt', 'value': 10}
+                ]
+            }, validate=True)
+
+    def test_cost_type_query_definition(self):
+        from unittest.mock import patch
+
+        resources = [
+            {'id': '/subscriptions/00000000-0000-0000-0000-000000000000/rg/vm1', '_cost': 55}
+        ]
+
+        with patch(
+            'azure.mgmt.costmanagement.operations.QueryOperations.usage',
+            return_value=self._get_costs(resources),
+        ) as usage_mock:
+            p_default = self.load_policy({
+                'name': 'test-cost-default-type',
+                'resource': 'azure.vm',
+                'filters': [
+                    {'type': 'cost', 'timeframe': 'MonthToDate', 'op': 'gt', 'value': 10}
+                ]
+            })
+            matched_default = p_default.resource_manager.filter_resources(
+                [{'id': resources[0]['id']}]
+            )
+            self.assertEqual(len(matched_default), 1)
+            self.assertEqual(usage_mock.call_args.args[1].type, 'ActualCost')
+
+            usage_mock.reset_mock()
+
+            p_amortized = self.load_policy({
+                'name': 'test-cost-amortized-type',
+                'resource': 'azure.vm',
+                'filters': [
+                    {'type': 'cost', 'timeframe': 'MonthToDate', 'cost-type': 'AmortizedCost',
+                     'op': 'gt', 'value': 10}
+                ]
+            })
+            matched_amortized = p_amortized.resource_manager.filter_resources(
+                [{'id': resources[0]['id']}]
+            )
+            self.assertEqual(len(matched_amortized), 1)
+            self.assertEqual(usage_mock.call_args.args[1].type, 'AmortizedCost')
