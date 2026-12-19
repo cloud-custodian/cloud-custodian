@@ -234,7 +234,7 @@ class PolicyMetaLint(BaseTest):
              'rest-stage', 'codedeploy-app', 'codedeploy-group', 'fis-template', 'dlm-policy',
              'apigwv2', 'apigwv2-route', 'apigwv2-stage', 'lexv2-bot-alias', 'apigw-domain-name',
              'fis-experiment', 'launch-template-version', 'glue-table', 'glue-catalog',
-             'cloudwatch-synthetics'})
+             'cloudwatch-synthetics', 'firehose'})
         if overrides:
             raise ValueError("unknown arn overrides in %s" % (", ".join(overrides)))
 
