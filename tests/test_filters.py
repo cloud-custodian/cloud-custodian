@@ -2139,6 +2139,60 @@ class OnErrorFilterTest(BaseTest):
             filters.factory(
                 {"type": "value", "key": "InstanceId", "value": "i-1", "on-error": "ignore"}
             )
+        with self.assertRaises(PolicyValidationError):
+            filters.factory({"on-error": "invalid"})
+
+    def test_on_error_drop_rejected_inside_not(self):
+        with self.assertRaises(PolicyValidationError):
+            self._make_failing_policy(
+                [
+                    {
+                        "not": [
+                            {
+                                "type": "value",
+                                "key": "InstanceId",
+                                "value": "i-1",
+                                "on-error": "drop",
+                            }
+                        ]
+                    }
+                ]
+            )
+        with self.assertRaises(PolicyValidationError):
+            self._make_failing_policy(
+                [
+                    {
+                        "not": [
+                            {
+                                "or": [
+                                    {
+                                        "type": "value",
+                                        "key": "InstanceId",
+                                        "value": "i-1",
+                                        "on-error": "drop",
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            )
+        # on-error: skip inside not remains valid.
+        p_skip = self._make_failing_policy(
+            [
+                {
+                    "not": [
+                        {
+                            "type": "value",
+                            "key": "InstanceId",
+                            "value": "i-1",
+                            "on-error": "skip",
+                        }
+                    ]
+                }
+            ]
+        )
+        self.assertTrue(p_skip)
 
 
 if __name__ == "__main__":

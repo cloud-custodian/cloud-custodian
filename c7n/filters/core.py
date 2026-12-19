@@ -162,6 +162,9 @@ class FilterRegistry(PluginRegistry):
                 return self['and'](data, self, manager)
             elif op == 'not':
                 return self['not'](data, self, manager)
+            elif op == 'on-error':
+                raise PolicyValidationError(
+                    "Invalid filter shorthand using reserved 'on-error' key: %s" % (data,))
             return self.value_filter_class(data, manager)
         if isinstance(data, str):
             filter_type = data
@@ -532,6 +535,14 @@ class And(BooleanGroupFilter):
 
 
 class Not(BooleanGroupFilter):
+
+    def validate(self):
+        super(Not, self).validate()
+        for f in iter_filters(self.filters):
+            if isinstance(f.data, dict) and f.data.get('on-error') == 'drop':
+                raise PolicyValidationError(
+                    "Filter 'on-error: drop' is not supported inside a 'not' block: %s" % (f.data,))
+        return self
 
     def process(self, resources, event=None):
         if self.manager:
