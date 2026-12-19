@@ -188,6 +188,12 @@ class DeliveryStream(QueryResourceManager):
         'config': ConfigSource
     }
 
+    def get_arns(self, resources):
+        return [
+            r.get('DeliveryStreamARN') or self.generate_arn(r['DeliveryStreamName'])
+            for r in resources
+        ]
+
 
 @DeliveryStream.filter_registry.register('kms-key')
 class KmsFilterDeliveryStream(KmsRelatedFilter):
