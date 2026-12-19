@@ -2047,5 +2047,99 @@ class AnnotationSweeperTest(unittest.TestCase):
         self.assertEqual(resources, swept)
 
 
+class OnErrorFilterTest(BaseTest):
+
+    def _make_failing_policy(self, filter_spec):
+        p = self.load_policy(
+            {
+                "name": "test-on-error",
+                "resource": "aws.ec2",
+                "filters": filter_spec,
+            },
+            validate=True,
+        )
+        return p
+
+    def test_on_error_skip_and_drop(self):
+        resources = [{"InstanceId": "i-1"}, {"InstanceId": "i-2"}]
+
+        with mock.patch(
+            "c7n.filters.ValueFilter.process",
+            side_effect=RuntimeError("rate limit 429"),
+        ):
+            p_skip = self._make_failing_policy(
+                [{"type": "value", "key": "InstanceId", "value": "i-1", "on-error": "skip"}]
+            )
+            with self.assertLogs("custodian.filters", level="WARNING") as cm:
+                res = p_skip.resource_manager.filter_resources(resources)
+            self.assertEqual(res, resources)
+            self.assertIn("on-error=skip", cm.output[0])
+
+            p_drop = self._make_failing_policy(
+                [{"type": "value", "key": "InstanceId", "value": "i-1", "on-error": "drop"}]
+            )
+            with self.assertLogs("custodian.filters", level="WARNING") as cm:
+                res = p_drop.resource_manager.filter_resources(resources)
+            self.assertEqual(res, [])
+            self.assertIn("on-error=drop", cm.output[0])
+
+            p_default = self._make_failing_policy(
+                [{"type": "value", "key": "InstanceId", "value": "i-1"}]
+            )
+            with self.assertRaises(RuntimeError):
+                p_default.resource_manager.filter_resources(resources)
+
+    def test_on_error_inside_boolean_group(self):
+        resources = [{"InstanceId": "i-1"}, {"InstanceId": "i-2"}]
+
+        with mock.patch(
+            "c7n.filters.metrics.MetricsFilter.process",
+            side_effect=RuntimeError("metrics unavailable"),
+        ):
+            p = self._make_failing_policy(
+                [
+                    {
+                        "or": [
+                            {
+                                "type": "metrics",
+                                "name": "CPUUtilization",
+                                "value": 10,
+                                "op": "gt",
+                                "on-error": "skip",
+                            },
+                            {"type": "value", "key": "InstanceId", "value": "i-1"},
+                        ]
+                    }
+                ]
+            )
+            res = p.resource_manager.filter_resources(resources)
+            self.assertEqual({r["InstanceId"] for r in res}, {"i-1", "i-2"})
+
+            p_drop = self._make_failing_policy(
+                [
+                    {
+                        "or": [
+                            {
+                                "type": "metrics",
+                                "name": "CPUUtilization",
+                                "value": 10,
+                                "op": "gt",
+                                "on-error": "drop",
+                            },
+                            {"type": "value", "key": "InstanceId", "value": "i-1"},
+                        ]
+                    }
+                ]
+            )
+            res_drop = p_drop.resource_manager.filter_resources(resources)
+            self.assertEqual([r["InstanceId"] for r in res_drop], ["i-1"])
+
+    def test_invalid_on_error_raises_validation_error(self):
+        with self.assertRaises(PolicyValidationError):
+            filters.factory(
+                {"type": "value", "key": "InstanceId", "value": "i-1", "on-error": "ignore"}
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
