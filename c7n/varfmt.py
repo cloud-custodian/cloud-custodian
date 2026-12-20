@@ -6,9 +6,32 @@ from c7n.utils import DeferredFormatString
 # optional .attr or [key] lookups, as in {env[REPO]|local}. Other text
 # with a pipe in braces, such as a CloudWatch filter pattern, does not match
 # and keeps its current handling.
-INLINE_DEFAULT = re.compile(
-    r'^([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\])*)\|(.*)$',
-    re.DOTALL)
+NAME = r'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]{}]*\])*'
+INLINE_DEFAULT = re.compile(r'^(%s)\|(.*)$' % NAME, re.DOTALL)
+
+# Text that looks like an inline default, spaces allowed, and the form that
+# is valid. The default text holds no braces, so it cannot nest a variable. It
+# holds no ':' or '!', which would start a format spec or conversion.
+INLINE_DEFAULT_START = re.compile(r'\{\s*%s\s*\|' % NAME)
+INLINE_DEFAULT_FIELD = re.compile(r'\{%s\|[^{}:!]*\}' % NAME)
+ESCAPED_BRACES = re.compile(r'\{\{|\}\}')
+
+
+def invalid_inline_defaults(text):
+    """Return the inline defaults in text that are not valid.
+
+    A valid inline default is {name|text}, with no spaces around the '|',
+    and no '{', '}', ':' or '!' in the text.
+    """
+    # Blank out escaped braces. The positions stay the same.
+    text = ESCAPED_BRACES.sub('  ', text)
+    invalid = []
+    for start in INLINE_DEFAULT_START.finditer(text):
+        if INLINE_DEFAULT_FIELD.match(text, start.start()):
+            continue
+        end = text.find('}', start.end())
+        invalid.append(text[start.start():end + 1 if end != -1 else len(text)])
+    return invalid
 
 
 class VarFormat(Formatter):
@@ -20,8 +43,7 @@ class VarFormat(Formatter):
     A field can give a default for a missing variable as ``{name|default}``.
     The name can use lookups, as in ``{env[REPO]|local}``. The default applies
     when the variable, key, index or attribute is missing. The default is a
-    string. It ends at the first ``:`` or ``!``, which start a format spec or
-    conversion as usual.
+    string. Use invalid_inline_defaults to check the form before formatting.
 
     inspired by https://pypyr.io/docs/substitutions/format-string/
     """

@@ -23,7 +23,7 @@ from c7n.provider import clouds, get_resource_class
 from c7n import deprecated, utils
 from c7n.version import version
 from c7n.query import RetryPageIterator
-from c7n.varfmt import VarFormat
+from c7n.varfmt import VarFormat, invalid_inline_defaults
 from c7n.utils import get_policy_provider, jmespath_compile
 
 log = logging.getLogger('c7n.policy')
@@ -1243,6 +1243,7 @@ class Policy:
         return True
 
     def validate(self):
+        self.validate_inline_defaults()
         self.conditions.validate()
         m = self.get_execution_mode()
         if m is None:
@@ -1314,11 +1315,37 @@ class Policy:
         })
         return variables
 
+    def validate_inline_defaults(self):
+        """Check that every inline default in the policy is valid."""
+        invalid = []
+
+        def scan(value):
+            if isinstance(value, dict):
+                for v in value.values():
+                    scan(v)
+            elif isinstance(value, list):
+                for v in value:
+                    scan(v)
+            elif isinstance(value, str):
+                invalid.extend(invalid_inline_defaults(value))
+
+        scan(self.data)
+        if invalid:
+            raise PolicyValidationError(
+                "Policy %s has invalid inline defaults: %s. Write an inline default "
+                "as {name|text}, with no spaces around '|', and no '{', '}', ':' "
+                "or '!' in the text. Use var-defaults for other defaults." % (
+                    self.name, ", ".join(repr(i) for i in invalid)))
+
     def expand_variables(self, variables):
         """Expand variables in policy data.
 
         Updates the policy data in-place.
         """
+        # The formatter fails on a malformed inline default, or leaves it as
+        # written, so report it first.
+        self.validate_inline_defaults()
+
         # format string values returns a copy
         var_fmt = VarFormat()
 
@@ -1336,9 +1363,6 @@ class Policy:
         # Several keys should only be expanded at runtime, perserve them.
         if 'member-role' in updated.get('mode', {}):
             updated['mode']['member-role'] = self.data['mode']['member-role']
-        # Keep the defaults as written, so expanding again gives the same result.
-        if 'var-defaults' in self.data:
-            updated['var-defaults'] = self.data['var-defaults']
 
         # Update ourselves in place
         self.data = updated

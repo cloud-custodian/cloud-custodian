@@ -1,6 +1,7 @@
 import pytest
 
-from c7n.varfmt import VarFormat
+from c7n.exceptions import PolicyValidationError
+from c7n.varfmt import VarFormat, invalid_inline_defaults
 from c7n.utils import parse_date, format_string_values
 
 
@@ -94,9 +95,6 @@ def test_format_inline_default_present():
 def test_format_inline_default_characters():
     # the default may hold dots, brackets and pipes
     assert VarFormat().format("{x|a.b[0]|c d}") == 'a.b[0]|c d'
-    # a colon starts the format spec
-    assert VarFormat().format("{x|abc:>5}") == '  abc'
-    assert VarFormat().format("{x|abc:>5}", x='q') == '    q'
 
 
 def test_format_inline_default_lookups():
@@ -174,8 +172,8 @@ def test_load_policy_var_defaults(test):
     test.assertJmes('filters[5].value', p.data, '{charge_code}')
     # no default, so the string is left as it was
     test.assertJmes('filters[6].value', p.data, '{account_id}-{missing}')
-    # the defaults are kept as written
-    test.assertJmes('"var-defaults".role', p.data, 'arn:aws:iam::{account_id}:role/Default')
+    # the defaults are expanded too
+    test.assertJmes('"var-defaults".role', p.data, 'arn:aws:iam::123456789012:role/Default')
 
 
 def test_load_policy_var_defaults_builtins_win(test):
@@ -220,3 +218,48 @@ def test_var_defaults_schema_rejects_bad_name(test):
         test.load_policy(
             {'name': 'x', 'resource': 'aws.sqs', 'var-defaults': ['a']},
             validate=True)
+
+
+@pytest.mark.parametrize('text', [
+    '{x|abc}',
+    '{x|}',
+    'pre-{env[REPO]|local}-{y|a.b[0]|c d}',
+    '{{x | escaped}}',
+    '{ ($.a = 1) || ($.b = 2) }',
+    '{{ account | upper }}',
+    '{name: Tags | [0]}',
+    '{account_id}',
+])
+def test_valid_inline_defaults(text):
+    assert invalid_inline_defaults(text) == []
+
+
+@pytest.mark.parametrize('text, invalid', [
+    ('{pattern|*{account_id}*}', '{pattern|*{account_id}'),
+    ('{pattern|arn:aws:iam::*:role/*test*}', '{pattern|arn:aws:iam::*:role/*test*}'),
+    ('{pattern|noway!}', '{pattern|noway!}'),
+    ('{pattern | mydefault}', '{pattern | mydefault}'),
+    ('{pattern |mydefault}', '{pattern |mydefault}'),
+    ('{x|abc:>5}', '{x|abc:>5}'),
+    ('{x|unclosed', '{x|unclosed'),
+])
+def test_invalid_inline_defaults(text, invalid):
+    assert invalid_inline_defaults(text) == [invalid]
+
+
+def test_policy_validate_rejects_invalid_inline_default(test):
+    with pytest.raises(PolicyValidationError) as err:
+        test.load_policy({
+            'name': 'x',
+            'resource': 'aws.sqs',
+            'filters': [{'tag:Owner': '{owner | nobody}'}],
+        })
+    assert "'{owner | nobody}'" in str(err.value)
+    assert 'var-defaults' in str(err.value)
+
+
+def test_expand_variables_rejects_invalid_inline_default(test):
+    p = test.load_policy({'name': 'x', 'resource': 'aws.sqs'})
+    p.data['filters'] = [{'tag:Role': '{role|arn:aws:iam::*:role/x}'}]
+    with pytest.raises(PolicyValidationError):
+        p.expand_variables(p.get_variables())

@@ -264,10 +264,12 @@ For a simple case, put the default inline after a ``|``:
       filters:
         - "tag:CostCenter": "{charge_code|unknown}"
 
-An inline default is always a string. It ends at the first ``:`` or ``!``,
-which start a format spec or conversion as usual, so ``{name|abc:>5}`` pads the
-default to five characters. Use ``var-defaults`` for a default that holds a
-``:``, such as an ARN or URL.
+An inline default is plain text, and its value is always a string. Write it
+with no spaces around the ``|``. The text cannot hold ``{``, ``}``, ``:`` or
+``!``, so it cannot refer to another variable or hold an ARN or URL. An inline
+default also cannot take a format spec. Custodian rejects a policy that breaks
+these rules when it validates or loads the policy. Use ``var-defaults`` for
+any other default.
 
 The name before the ``|`` can look up a key, index or attribute. The default
 applies when any part is missing. For example, in c7n-left
