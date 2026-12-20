@@ -4,6 +4,7 @@
 import itertools
 from c7n_gcp.filters.iampolicy import IamPolicyFilter
 from c7n_gcp.filters.metrics import ALIGNERS, REDUCERS, GCPMetricsFilter
+from c7n_gcp.filters.recommender import RecommenderFilter
 
 from c7n_gcp.actions import SetIamPolicy, MethodAction
 from c7n_gcp.provider import resources
@@ -139,12 +140,28 @@ class Project(QueryResourceManager):
 Project.filter_registry.register('missing', Missing)
 
 
+@Project.filter_registry.register('recommend')
+class ProjectRecommenderFilter(RecommenderFilter):
+    """Matches recommendations to projects by project id or number.
+
+    A project's name is its display name, and it has no selfLink.
+    """
+
+    def resource_names(self, resource):
+        return [
+            'projects/%s' % resource[k] for k in ('projectId', 'projectNumber')
+            if resource.get(k)
+        ]
+
+
 @Project.filter_registry.register('metrics')
 class GCPProjectMetricsFilter(GCPMetricsFilter):
     """Filter projects by an aggregate Cloud Monitoring metric.
 
     The project supplies the Monitoring API scope, so this filter does not use
-    the resource join key required by the generic ``metrics`` filter.
+    the resource join key required by the generic ``metrics`` filter. The
+    ``distribution`` key reduces a ``DISTRIBUTION``-typed metric exactly as it
+    does on the generic filter.
 
     :example:
 
@@ -174,6 +191,7 @@ class GCPProjectMetricsFilter(GCPMetricsFilter):
             'reducer': {'type': 'string', 'enum': REDUCERS},
             'aligner': {'type': 'string', 'enum': ALIGNERS},
             'value': {'type': 'number'},
+            'distribution': {'type': 'string', 'enum': ['count', 'mean', 'sum']},
             'filter': {'type': 'string'},
             'missing-value': {'type': 'number'},
             'required': ('value', 'name', 'op'),

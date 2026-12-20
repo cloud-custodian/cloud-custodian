@@ -1,9 +1,11 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 
+import logging
+
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
 from azure.mgmt.resource.policy.models import PolicyAssignment
 from azure.mgmt.resource import SubscriptionClient
-from azure.mgmt.monitor import MonitorManagementClient
 
 from c7n.actions import BaseAction
 from c7n.exceptions import PolicyValidationError
@@ -13,9 +15,10 @@ from c7n.manager import ResourceManager
 from c7n.utils import local_session, type_schema
 
 from c7n_azure.actions.tagging import Tag, RemoveTag, TagTrim, TagDelayedAction
-from c7n_azure.filters import TagActionFilter
+from c7n_azure.filters import DiagnosticSettingsFilter, TagActionFilter
 from c7n_azure.provider import resources
 from c7n_azure.query import QueryMeta, TypeInfo
+from c7n_azure.utils import ResourceIdParser
 
 
 @resources.register('subscription')
@@ -149,14 +152,10 @@ class SubscriptionDiagnosticSettingFilter(ValueFilter):
     )
 
     def _get_subscription_diagnostic_settings(self, session, subscription_id):
-        client = MonitorManagementClient(
-            session.get_credentials(),
-            subscription_id=subscription_id
-        )
-
-        query = client.subscription_diagnostic_settings.list(subscription_id)
-
-        settings = query.serialize(True).get('value', [])
+        client = session.client('azure.mgmt.resource.ResourceManagementClient')
+        # Kept in the raw shape (properties nested, camelCase), which policies key on.
+        settings = DiagnosticSettingsFilter.get_raw_settings(
+            client, f"/subscriptions/{subscription_id}")
 
         # put an empty item in when no diag settings so the absent operator can function
         if not settings:
@@ -186,6 +185,125 @@ class SubscriptionDiagnosticSettingFilter(ValueFilter):
                 matched.append(resource)
 
         return matched
+
+
+@Subscription.filter_registry.register('diagnostic-settings-storage')
+class SubscriptionDiagnosticSettingsStorageFilter(SubscriptionDiagnosticSettingFilter):
+    """Filter by the storage accounts that subscription diagnostic settings export to
+
+    The storage account referenced by ``properties.storageAccountId`` of each
+    subscription diagnostic setting (i.e. the activity log export destination) is
+    fetched, and the value filter is applied to it. The data format matches the
+    ``azure.storage`` resource. A subscription matches if any of these storage
+    accounts match. Subscriptions without a diagnostic setting exporting to a
+    storage account never match.
+
+    Matched storage accounts are annotated on the subscription under
+    ``c7n:DiagnosticSettingsStorage``.
+
+    The policy identity needs ``Microsoft.Storage/storageAccounts/read`` on each
+    destination storage account, which may be in a different subscription or
+    tenant (e.g. a central logging subscription). Storage accounts that cannot
+    be read due to an authorization error (401/403) are skipped with a warning
+    and their IDs are annotated on the subscription under
+    ``c7n:DiagnosticSettingsStorageErrors``. A skipped storage account means
+    the subscription could not be fully evaluated, not that it is compliant.
+
+    :example:
+
+    Find subscriptions whose activity logs are exported to a storage account that is
+    not encrypted with a customer managed key
+
+    .. code-block:: yaml
+
+        policies:
+          - name: activity-log-storage-not-cmk-encrypted
+            resource: azure.subscription
+            filters:
+              - type: diagnostic-settings-storage
+                key: properties.encryption.keySource
+                op: ne
+                value_type: normalize
+                value: microsoft.keyvault
+
+    """
+
+    schema = type_schema('diagnostic-settings-storage', rinherit=ValueFilter.schema)
+    schema_alias = False
+    annotation_key = 'c7n:DiagnosticSettingsStorage'
+    error_annotation_key = 'c7n:DiagnosticSettingsStorageErrors'
+    log = logging.getLogger('custodian.azure.subscription.diagnostic-settings-storage')
+
+    def process(self, resources, event=None):
+        session = local_session(self.manager.session_factory)
+        accounts = {}
+        inaccessible = set()
+
+        matched = []
+        for resource in resources:
+            if self.cache_key in resource:
+                settings = resource[self.cache_key]
+            else:
+                settings = self._get_subscription_diagnostic_settings(
+                    session,
+                    resource['subscriptionId']
+                )
+                resource[self.cache_key] = settings
+
+            storage_ids = {
+                s['properties']['storageAccountId'].lower(): s['properties']['storageAccountId']
+                for s in settings
+                if s.get('properties', {}).get('storageAccountId')
+            }
+            for key, storage_id in storage_ids.items():
+                if key in accounts:
+                    continue
+                try:
+                    accounts[key] = self._get_storage_account(session, storage_id)
+                except HttpResponseError as e:
+                    if e.status_code not in (401, 403):
+                        raise
+                    self.log.warning(
+                        f"Access denied ({e.status_code}) reading diagnostic settings "
+                        f"storage account {storage_id} in subscription "
+                        f"{ResourceIdParser.get_subscription_id(storage_id)}; ensure the "
+                        "identity has Microsoft.Storage/storageAccounts/read on it")
+                    accounts[key] = None
+                    inaccessible.add(key)
+
+            errors = [storage_ids[key] for key in storage_ids if key in inaccessible]
+            if errors:
+                resource[self.error_annotation_key] = errors
+
+            matched_accounts = [
+                accounts[key] for key in storage_ids
+                if accounts[key] is not None and self.match(accounts[key])
+            ]
+            if matched_accounts:
+                resource[self.annotation_key] = matched_accounts
+                matched.append(resource)
+
+        return matched
+
+    def _get_storage_account(self, session, storage_id):
+        # the storage account may live in a different subscription than the one
+        # being evaluated, so build a client scoped to the storage account's subscription
+        client = session.client(
+            'azure.mgmt.storage.StorageManagementClient',
+            subscription_id=ResourceIdParser.get_subscription_id(storage_id)
+        )
+        try:
+            account = client.storage_accounts.get_properties(
+                ResourceIdParser.get_resource_group(storage_id),
+                ResourceIdParser.get_resource_name(storage_id)
+            )
+        except ResourceNotFoundError:
+            self.log.warning(
+                "Diagnostic settings storage account %s not found", storage_id)
+            return None
+        account = account.serialize(True)
+        account['resourceGroup'] = ResourceIdParser.get_resource_group(storage_id)
+        return account
 
 
 @Subscription.action_registry.register('add-policy')
@@ -236,3 +354,116 @@ class AddPolicy(BaseAction):
 
         for s in subscriptions:
             self._add_policy(s)
+
+
+@Subscription.action_registry.register('set-activity-log-alert')
+class SetActivityLogAlert(BaseAction):
+    """Create or update an activity log alert on the subscription.
+
+    The alert watches the subscription's activity log and fires when an event
+    matches every entry in ``conditions``. It is identified by ``resource-group``
+    and ``name``. If that alert already exists it is replaced as a whole: its tags,
+    and any action groups or description the policy doesn't set, are removed.
+
+    - ``name``: the alert's name.
+    - ``resource-group``: the resource group to create the alert in. It must
+      already exist.
+    - ``conditions``: a list of ``field`` and ``equals`` pairs. An event must
+      match all of them to fire the alert.
+    - ``action-groups``: optional list of action group IDs to notify. Defaults
+      to none.
+    - ``description``: optional description for the alert.
+    - ``enabled``: optional, defaults to ``true``.
+
+    Needs ``Microsoft.Insights/ActivityLogAlerts/Write`` on the resource group.
+
+    :example:
+
+    Create an alert for network security group writes on any subscription that
+    doesn't have one:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: azure-subscription-nsg-write-alert
+            resource: azure.subscription
+            filters:
+              - type: missing
+                policy:
+                  resource: azure.alert-logs
+                  filters:
+                    - type: value
+                      key: "properties.condition.allOf[].join('=', [field, equals]) | sort(@)"
+                      op: eq
+                      value:
+                        - category=Administrative
+                        - operationName=Microsoft.Network/networkSecurityGroups/write
+            actions:
+              - type: set-activity-log-alert
+                name: nsg-write-alert
+                resource-group: my-alerts-rg
+                conditions:
+                  - field: category
+                    equals: Administrative
+                  - field: operationName
+                    equals: Microsoft.Network/networkSecurityGroups/write
+    """
+
+    schema = type_schema(
+        'set-activity-log-alert',
+        required=['name', 'resource-group', 'conditions'],
+        name={'type': 'string', 'minLength': 1, 'maxLength': 260},
+        conditions={
+            'type': 'array',
+            'minItems': 1,
+            'items': {
+                'type': 'object',
+                'additionalProperties': False,
+                'required': ['field', 'equals'],
+                'properties': {
+                    'field': {'type': 'string', 'minLength': 1},
+                    'equals': {'type': 'string', 'minLength': 1},
+                },
+            },
+        },
+        description={'type': 'string'},
+        enabled={'type': 'boolean'},
+        **{
+            'resource-group': {'type': 'string', 'minLength': 1, 'maxLength': 90},
+            'action-groups': {
+                'type': 'array',
+                'uniqueItems': True,
+                'items': {'type': 'string', 'minLength': 1},
+            },
+        }
+    )
+
+    def alert_body(self, subscription):
+        """Return the request body that creates the alert on ``subscription``."""
+        properties = {
+            'scopes': [subscription['id']],
+            'condition': {'allOf': self.data['conditions']},
+            'actions': {'actionGroups': [
+                {'actionGroupId': group_id}
+                for group_id in self.data.get('action-groups', [])
+            ]},
+            'enabled': self.data.get('enabled', True),
+        }
+        if 'description' in self.data:
+            properties['description'] = self.data['description']
+        # The REST API's own request shape, so the body doesn't depend on the
+        # SDK reshaping a flattened dict.
+        return {'location': 'Global', 'properties': properties}
+
+    def process(self, subscriptions):
+        client = self.manager.get_session().client(
+            'azure.mgmt.monitor.MonitorManagementClient')
+
+        for s in subscriptions:
+            # Positional on purpose: the body parameter's name differs between
+            # azure-mgmt-monitor major versions.
+            client.activity_log_alerts.create_or_update(
+                self.data['resource-group'], self.data['name'], self.alert_body(s))
+            self.log.info(
+                "Set activity log alert %s in resource group %s on subscription %s",
+                self.data['name'], self.data['resource-group'], s['subscriptionId'])

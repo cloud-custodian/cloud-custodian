@@ -1,5 +1,6 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import json
 import logging
 import isodate
 import operator
@@ -17,6 +18,7 @@ from c7n_azure.utils import (IpRangeHelper, Math, ResourceIdParser,
                              StringUtils, ThreadHelper, now, utcnow, is_resource_group)
 from dateutil.parser import parse
 from azure.core.exceptions import HttpResponseError
+from msrestazure.tools import parse_resource_id
 
 from c7n_azure.provider import resources
 from c7n.filters import Filter, FilterValidationError, ValueFilter
@@ -148,6 +150,55 @@ class MetricFilter(Filter):
                 timeframe: 24
                 period_start: start-of-day
 
+    The ``percentile`` key reduces the points Azure Monitor returns for each
+    ``interval`` to that percentile, computed by Custodian, instead of applying
+    ``aggregation`` again over the whole window. ``aggregation`` still picks the
+    value Azure Monitor returns for each point. Points with no value are left
+    out unless ``no_data_action`` is ``to_zero``, and a resource with no points
+    at all follows ``no_data_action`` (``to_zero`` reads it as 0). Chain one
+    filter per percentile to require several of them.
+
+    With ``percentile`` set, the filter writes only the percentile it compared
+    to ``c7n:metrics``, as ``{'percentile': 95, 'value': 3.85}`` under the usual
+    key followed by ``, p95``. To keep the points as well, chain a filter with
+    the same query and no ``percentile``.
+
+    Chained filters share one Azure Monitor call per resource when their
+    ``metric``, ``metric_namespace``, ``aggregation``, ``interval``,
+    ``timeframe``, ``period_start``, ``filter`` and ``dimensions`` are the
+    same. Filters at the top level and in ``and``/``or``/``not`` blocks of
+    one policy run share the call; a new run makes a new one.
+
+    :example:
+
+    Find PostgreSQL flexible servers whose five-minute average CPU stayed under
+    35% at the median and under 75% at the 99th percentile over the last 30 days
+
+    .. code-block:: yaml
+
+        policies:
+          - name: underused-postgresql-servers
+            resource: azure.postgresql-flexibleserver
+            filters:
+              - type: metric
+                metric: cpu_percent
+                aggregation: average
+                interval: PT5M
+                timeframe: 720
+                period_start: start-of-day
+                percentile: 50
+                op: lt
+                threshold: 35
+              - type: metric
+                metric: cpu_percent
+                aggregation: average
+                interval: PT5M
+                timeframe: 720
+                period_start: start-of-day
+                percentile: 99
+                op: lt
+                threshold: 75
+
     The ``dimensions`` key lets a policy filter a resource by a metric of that
     resource's parent, restricted back to the resource itself with an OData
     filter clause. When ``dimensions`` is set, the filter queries the parent
@@ -213,6 +264,7 @@ class MetricFilter(Filter):
             'interval': {'enum': [
                 'PT1M', 'PT5M', 'PT15M', 'PT30M', 'PT1H', 'PT6H', 'PT12H', 'P1D']},
             'aggregation': {'enum': ['total', 'average', 'count', 'minimum', 'maximum']},
+            'percentile': {'type': 'number', 'minimum': 0, 'maximum': 100},
             'no_data_action': {'enum': ['include', 'exclude', 'to_zero']},
             'filter': {'type': 'string'},
             'dimensions': {
@@ -247,6 +299,8 @@ class MetricFilter(Filter):
         self.aggregation = self.data.get('aggregation', self.DEFAULT_AGGREGATION)
         # Aggregation function to be used locally
         self.func = self.aggregation_funcs[self.aggregation]
+        # Percentile of the aggregated points, used in place of self.func when set
+        self.percentile = self.data.get('percentile')
         # Used to reduce the set of metric data returned
         self.filter = self.data.get('filter', None)
         # Include or exclude resources if there is no metric data available
@@ -261,13 +315,21 @@ class MetricFilter(Filter):
         # Import utcnow function as it may have been overridden for testing purposes
         from c7n_azure.utils import utcnow
 
-        # Get timespan
-        end_time = utcnow()
-        start_time = end_time - timedelta(hours=self.timeframe)
+        # Shared with the other filters of this filter pass. Managers without
+        # one, such as a test double, give each call its own cache.
+        get_cache = getattr(self.manager, 'get_filter_pass_cache', None)
+        self._pass_cache = get_cache() if callable(get_cache) else {}
 
-        start_time, end_time = snap_to_period_start(start_time, end_time, self.period_start)
-
-        self.timespan = "{}/{}".format(start_time, end_time)
+        # Get timespan. Filters in one filter pass use the same window, so chained
+        # filters can share the points even when period_start is auto.
+        windows = self._pass_cache.setdefault('metric-windows', {})
+        window_key = (self.timeframe, self.period_start)
+        if window_key not in windows:
+            end_time = utcnow()
+            start_time = end_time - timedelta(hours=self.timeframe)
+            start_time, end_time = snap_to_period_start(start_time, end_time, self.period_start)
+            windows[window_key] = "{}/{}".format(start_time, end_time)
+        self.timespan = windows[window_key]
 
         # Create Azure Monitor client
         self.client = self.manager.get_client('azure.mgmt.monitor.MonitorManagementClient')
@@ -278,29 +340,34 @@ class MetricFilter(Filter):
             return [item for item in processed if item is not None]
 
     def get_metric_data(self, resource):
-        cached_metric_data = self._get_cached_metric_data(resource)
-        if cached_metric_data:
-            return cached_metric_data['measurement']
-        try:
-            metrics_data = self.client.metrics.list(
-                self.get_resource_id(resource),
-                timespan=self.timespan,
-                interval=self.interval,
-                metricnames=self.metric,
-                aggregation=self.aggregation,
-                metricnamespace=self.metricnamespace,
-                filter=self.get_filter(resource)
-            )
-        except HttpResponseError:
-            self.log.exception("Could not get metric: %s on %s" % (
-                self.metric, resource['id']))
-            return None
-
-        if len(metrics_data.value) > 0 and len(metrics_data.value[0].timeseries) > 0:
-            m = [getattr(item, self.aggregation)
-                for item in metrics_data.value[0].timeseries[0].data]
+        cache = self._pass_cache.setdefault('metric-points', {})
+        cache_key = (resource['id'], self.get_resource_id(resource), self.metricnamespace,
+                     self.timespan, self._get_metrics_cache_key())
+        if cache_key in cache:
+            metrics_data, m = cache[cache_key]
         else:
-            m = None
+            try:
+                metrics_data = self.client.metrics.list(
+                    self.get_resource_id(resource),
+                    timespan=self.timespan,
+                    interval=isodate.duration_isoformat(self.interval),
+                    metricnames=self.metric,
+                    aggregation=self.aggregation,
+                    metricnamespace=self.metricnamespace,
+                    filter=self.get_filter(resource)
+                )
+            except HttpResponseError:
+                self.log.exception("Could not get metric: %s on %s" % (
+                    self.metric, resource['id']))
+                return None
+
+            if len(metrics_data.value) > 0 and len(metrics_data.value[0].timeseries) > 0:
+                m = [getattr(item, self.aggregation)
+                    for item in metrics_data.value[0].timeseries[0].data]
+            else:
+                m = None
+            # Raw points, so a later filter with another no_data_action reads them unchanged
+            cache[cache_key] = (metrics_data, m)
 
         if self.no_data_action == "to_zero":
             if m is None:
@@ -308,7 +375,8 @@ class MetricFilter(Filter):
             else:
                 m = [0 if v is None else v for v in m]
 
-        self._write_metric_to_resource(resource, metrics_data, m)
+        if self.percentile is None:
+            self._write_metric_to_resource(resource, metrics_data, m)
 
         return m
 
@@ -357,17 +425,28 @@ class MetricFilter(Filter):
             self.dimensions,
         )
 
-    def _get_cached_metric_data(self, resource):
-        metrics = resource.get(get_annotation_prefix('metrics'))
-        if not metrics:
-            return None
-        return metrics.get(self._get_metrics_cache_key())
+    def _write_percentile_to_resource(self, resource, value):
+        resource_metrics = resource.setdefault(get_annotation_prefix('metrics'), {})
+        key = self._get_metrics_cache_key()
+        if self.metricnamespace:
+            key = "{}, {}".format(key, self.metricnamespace)
+        key = "{}, p{:g}".format(key, self.percentile)
+        resource_metrics[key] = {'percentile': self.percentile, 'value': value}
 
     def passes_op_filter(self, resource):
         m_data = self.get_metric_data(resource)
         if m_data is None:
             return self.no_data_action == 'include'
-        aggregate_value = self.func(m_data)
+        if self.percentile is None:
+            aggregate_value = self.func(m_data)
+        else:
+            aggregate_value = Math.percentile(m_data, self.percentile)
+            if aggregate_value is None:
+                # Azure returned a series with no points; to_zero reads it as 0, like the mean does
+                if self.no_data_action != 'to_zero':
+                    return self.no_data_action == 'include'
+                aggregate_value = 0
+            self._write_percentile_to_resource(resource, aggregate_value)
         return self.op(aggregate_value, self.threshold)
 
     def process_resource(self, resource):
@@ -480,6 +559,74 @@ class TagActionFilter(Filter):
             action_date - timedelta(days=self.skew, hours=self.skew_hours))
 
 
+class FlowLogsFilter(ValueFilter, metaclass=ABCMeta):
+    """Base filter for resources that reference flow logs via a list of
+    ``properties.flowLogs`` references (e.g. Network Security Groups and
+    Virtual Networks). The Azure API only returns a reference (``id``) to
+    each flow log, so this filter resolves each one to its full properties
+    (including ``retentionPolicy``) before evaluating the subfilter.
+    """
+
+    schema = type_schema('flow-logs', rinherit=ValueFilter.schema)
+
+    annotation_key = 'c7n:flow-logs'
+    log = logging.getLogger('custodian.azure.filters.FlowLogsFilter')
+    client = None
+
+    def process(self, resources, event=None):
+        # Only the flow-log GETs run in parallel. Matching stays serial in
+        # ValueFilter.process, because ValueFilter.match keeps per-resource state
+        # on the filter (e.g. self.v for value_path) and isn't thread-safe. That
+        # also leaves resource_count, which needs no lookups, to ValueFilter.
+        if self.data.get('value_type') != 'resource_count':
+            self.client = self.manager.get_client()
+
+            _, exceptions = ThreadHelper.execute_in_parallel(
+                resources=resources,
+                event=event,
+                execution_method=self._annotate_resources,
+                executor_factory=self.executor_factory,
+                log=self.log
+            )
+
+            # execute_in_parallel drops any chunk that raised. Re-raise so a failed
+            # lookup fails the policy instead of silently omitting resources.
+            if exceptions:
+                raise exceptions[0]
+
+        return super().process(resources, event)
+
+    def _annotate_resources(self, resources, event):
+        for resource in resources:
+            if self.annotation_key not in resource['properties']:
+                resource['properties'][self.annotation_key] = {
+                    'logs': self._get_flow_logs(resource)
+                }
+
+    def _get_flow_logs(self, resource):
+        parsed_ids = [
+            parse_resource_id(log['id'])
+            for log in resource['properties'].get('flowLogs', [])
+        ]
+
+        if self.client is None:
+            self.client = self.manager.get_client()
+
+        return [
+            self.client.flow_logs.get(
+                parsed_id['resource_group'],
+                parsed_id['name'],
+                parsed_id['resource_name']
+            ).serialize(True).get('properties')
+            for parsed_id in parsed_ids
+        ]
+
+    def __call__(self, resource):
+        # Already annotated when reached via process(); this covers direct calls.
+        self._annotate_resources([resource], None)
+        return super().__call__(resource['properties'][self.annotation_key])
+
+
 class DiagnosticSettingsFilter(ValueFilter):
     """The diagnostic settings filter is implicitly just the ValueFilter
     on the diagnostic settings for an azure resource.
@@ -523,11 +670,33 @@ class DiagnosticSettingsFilter(ValueFilter):
                 value: True
                 op: in
                 value_type: swap
+
+    :example:
+
+    Find KeyVaults that don't send AuditEvent logs anywhere. A log entry that uses a
+    category group has ``category_group`` set instead of ``category``. On a Key Vault
+    both the ``audit`` and ``allLogs`` groups include AuditEvent, so either one counts.
+    The filter matches a resource when any one of its settings matches, and Azure may
+    list unconfigured groups such as ``audit`` as disabled.
+
+    .. code-block:: yaml
+
+        policies:
+          - name: find-keyvaults-without-audit-logs
+            resource: azure.keyvault
+            filters:
+              - not:
+                - type: diagnostic-settings
+                  key: >-
+                    logs[?(category == 'AuditEvent' || category_group == 'audit'
+                    || category_group == 'allLogs') && enabled]
+                  value: not-null
     """
 
     schema = type_schema('diagnostic-settings', rinherit=ValueFilter.schema)
     schema_alias = True
     log = logging.getLogger('custodian.azure.filters.DiagnosticSettingsFilter')
+    api_version = '2021-05-01-preview'
 
     def process(self, resources, event=None):
         futures = []
@@ -548,12 +717,11 @@ class DiagnosticSettingsFilter(ValueFilter):
             return results
 
     def process_resource_set(self, resources):
-        #: :type: azure.mgmt.monitor.MonitorManagementClient
-        client = self.manager.get_client('azure.mgmt.monitor.MonitorManagementClient')
+        #: :type: azure.mgmt.resource.ResourceManagementClient
+        client = self.manager.get_client('azure.mgmt.resource.ResourceManagementClient')
         matched = []
         for resource in resources:
-            settings = client.diagnostic_settings.list(resource['id'])
-            settings = [s.as_dict() for s in settings.value]
+            settings = [self._normalize(s) for s in self.get_raw_settings(client, resource['id'])]
             # put an empty item in when no diag settings, so the absent operator can function
             if not settings:
                 settings = [{}]
@@ -563,6 +731,45 @@ class DiagnosticSettingsFilter(ValueFilter):
                 matched.append(resource)
 
         return matched
+
+    @classmethod
+    def get_raw_settings(cls, client, scope_id):
+        """List the diagnostic settings on a resource or subscription id, in the shape
+        Azure's REST API returns them: properties nested, camelCase keys.
+
+        Not the monitor SDK: azure-mgmt-monitor 7.0 has no diagnostic settings, and older
+        releases list at 2017-05-01-preview, where Azure leaves out any setting that uses
+        a category group such as allLogs.
+        """
+        response = client.resources.get_by_id(
+            # Named arguments: azure-mgmt-resource 26 makes api_version keyword-only.
+            resource_id=f"{scope_id}/providers/Microsoft.Insights/diagnosticSettings",
+            api_version=cls.api_version,
+            # The response is a list, not one resource, so keep the raw JSON.
+            # text(), not json(): older azure-mgmt-resource releases return
+            # responses that have no json() method.
+            cls=lambda pipeline_response, deserialized, headers: json.loads(
+                pipeline_response.http_response.text()))
+        return response.get('value') or []
+
+    @classmethod
+    def _normalize(cls, setting):
+        """Shape a raw diagnostic setting the way the monitor SDK's as_dict() did, which
+        existing policies are written against: properties flattened, snake_case keys,
+        nulls dropped. Fields that model didn't know, such as category_group, are kept.
+        """
+        setting = dict(setting)
+        setting.update(setting.pop('properties', None) or {})
+        return cls._snake_case_keys(setting)
+
+    @classmethod
+    def _snake_case_keys(cls, value):
+        if isinstance(value, dict):
+            return {StringUtils.camel_to_snake(k): cls._snake_case_keys(v)
+                    for k, v in value.items() if v is not None}
+        if isinstance(value, list):
+            return [cls._snake_case_keys(v) for v in value]
+        return value
 
 
 class PolicyCompliantFilter(Filter):
@@ -1080,11 +1287,9 @@ class CostFilter(ValueFilter):
         query_filter = None
         if not is_resource_group:
             query_filter = QueryFilter(
-                dimension=QueryComparisonExpression(name='ResourceType',
-                                                    operator='In',
-                                                    values=[manager.resource_type.resource_type]))
-            if 'dimension' in query_filter._attribute_map:
-                query_filter._attribute_map['dimension']['key'] = 'dimensions'
+                dimensions=QueryComparisonExpression(name='ResourceType',
+                                                     operator='In',
+                                                     values=[manager.resource_type.resource_type]))
 
         dataset = QueryDataset(grouping=grouping, aggregation=aggregation, filter=query_filter)
 
