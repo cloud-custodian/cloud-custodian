@@ -225,6 +225,8 @@ def test_var_defaults_schema_rejects_bad_name(test):
     '{x|}',
     'pre-{env[REPO]|local}-{y|a.b[0]|c d}',
     '{{x | escaped}}',
+    '{{{x|y}}}',
+    '{x|c d}',
     '{ ($.a = 1) || ($.b = 2) }',
     '{{ account | upper }}',
     '{name: Tags | [0]}',
@@ -242,6 +244,9 @@ def test_valid_inline_defaults(text):
     ('{pattern |mydefault}', '{pattern |mydefault}'),
     ('{x|abc:>5}', '{x|abc:>5}'),
     ('{x|unclosed', '{x|unclosed'),
+    ('{x|foo{{bar}}}', '{x|foo{{bar}'),
+    ('{name| default}', '{name| default}'),
+    ('{name|default }', '{name|default }'),
 ])
 def test_invalid_inline_defaults(text, invalid):
     assert invalid_inline_defaults(text) == [invalid]

@@ -11,10 +11,11 @@ INLINE_DEFAULT = re.compile(r'^(%s)\|(.*)$' % NAME, re.DOTALL)
 
 # Text that looks like an inline default, spaces allowed, and the form that
 # is valid. The default text holds no braces, so it cannot nest a variable. It
-# holds no ':' or '!', which would start a format spec or conversion.
+# holds no ':' or '!', which would start a format spec or conversion. It does
+# not start or end with a space.
 INLINE_DEFAULT_START = re.compile(r'\{\s*%s\s*\|' % NAME)
-INLINE_DEFAULT_FIELD = re.compile(r'\{%s\|[^{}:!]*\}' % NAME)
-ESCAPED_BRACES = re.compile(r'\{\{|\}\}')
+INLINE_DEFAULT_FIELD = re.compile(
+    r'\{%s\|(?:[^{}:!\s](?:[^{}:!]*[^{}:!\s])?)?\}' % NAME)
 
 
 def invalid_inline_defaults(text):
@@ -23,11 +24,15 @@ def invalid_inline_defaults(text):
     A valid inline default is {name|text}, with no spaces around the '|',
     and no '{', '}', ':' or '!' in the text.
     """
-    # Blank out escaped braces. The positions stay the same.
-    text = ESCAPED_BRACES.sub('  ', text)
     invalid = []
     for start in INLINE_DEFAULT_START.finditer(text):
-        if INLINE_DEFAULT_FIELD.match(text, start.start()):
+        # Outside a field, '{{' is an escaped brace. In a run of '{', an odd
+        # count means the last one opens a field.
+        pos = start.start()
+        run = pos + 1 - len(text[:pos + 1].rstrip('{'))
+        if run % 2 == 0:
+            continue
+        if INLINE_DEFAULT_FIELD.match(text, pos):
             continue
         end = text.find('}', start.end())
         invalid.append(text[start.start():end + 1 if end != -1 else len(text)])
