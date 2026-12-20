@@ -205,8 +205,8 @@ now              The time of the run. See :ref:`policy_date_variables`.
 
 You can supply your own variables too:
 
-* ``custodian run`` and ``custodian validate`` take ``--vars-file``, a YAML or
-  JSON file that maps variable names to values.
+* ``custodian run`` takes ``--vars-file``, a YAML or JSON file that maps
+  variable names to values.
 * c7n-org takes a ``vars`` mapping on each account in its config file, and a
   top-level ``vars`` mapping for every account.
 * c7n-left also supplies the CI environment as ``{env[NAME]}``.
