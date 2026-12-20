@@ -242,6 +242,7 @@ class QueryResourceManager(ResourceManager, metaclass=QueryMeta):
         super(QueryResourceManager, self).__init__(ctx, data)
         self.source = self.get_source(self.source_type)
         self._session = None
+        self._filter_pass_cache = None
 
     def augment(self, resources):
         return resources
@@ -310,6 +311,31 @@ class QueryResourceManager(ResourceManager, metaclass=QueryMeta):
         if self.data == self.ctx.policy.data:
             self.check_resource_limit(len(resources), resource_count)
         return resources
+
+    def filter_resources(self, resources, event=None):
+        """Filter resources, with a cache that the filters of this pass share.
+
+        See get_filter_pass_cache. The cache starts empty for each pass, so a
+        policy object that runs again (container host, event mode) does not
+        read data from an earlier run.
+        """
+        self._filter_pass_cache = {}
+        try:
+            return super().filter_resources(resources, event)
+        finally:
+            self._filter_pass_cache = None
+
+    def get_filter_pass_cache(self):
+        """Return a dict that the filters of the current filter pass share.
+
+        Use it for data that more than one filter of a policy needs, such as
+        the metric filter's Azure Monitor points. Use keys that name the
+        filter, such as 'metric-points'. Outside a filter pass this returns a
+        new empty dict, so nothing is shared.
+        """
+        if self._filter_pass_cache is None:
+            return {}
+        return self._filter_pass_cache
 
     def check_resource_limit(self, selection_count, population_count):
         """Check if policy's execution affects more resources then its limit.
