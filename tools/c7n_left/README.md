@@ -294,6 +294,19 @@ policies:
    resource: terraform.aws*
 ```
 
+If an environment variable is not set, such as when you run c7n-left outside
+CI, c7n-left leaves the whole string as written. Give a default after a `|` so the
+policy still gets a value:
+
+```yaml
+policies:
+ - name: "check-{env[REPO]|local}-{env[PR_NUMBER]|dev}"
+   resource: terraform.aws*
+```
+
+See [Policy variables](https://cloudcustodian.io/docs/quickstart/advanced.html#policy-variables)
+for more on defaults.
+
 Additionally they can be evaluated by the policy using the `event` filter
 
 ```yaml
