@@ -3398,6 +3398,11 @@ class DeleteBucket(ScanBucket):
                 self.log.error(
                     "Error while deleting bucket %s, bucket not empty" % (
                         b['Name']))
+            elif e.response['Error']['Code'] == 'BucketHasS3FileSystemAttached':
+                self.log.error(
+                    "Error while deleting bucket %s, an S3 Files file system is "
+                    "attached; delete it first with the delete action on "
+                    "aws.s3files-file-system" % (b['Name']))
             else:
                 raise e
 
