@@ -42,13 +42,16 @@ jobs:
           HUB_TOKEN: ${{ secrets.DOCKER_CI_HUB_TOKEN }}
         with:
           name: ${{ matrix.image }}
-          push: true
+          # only upstream holds the Docker Hub token; forks build and test
+          # the images but never log in or push
+          push: ${{ github.repository == 'cloud-custodian/cloud-custodian' }}
           platforms: linux/arm64,linux/amd64
           uv-version: ${{ env.UV_VERSION }}
 
       - name: Notify Slack
         uses: ravsamhq/notify-slack-action@be814b201e233b2dc673608aa46e5447c8ab13f2 # ratchet:ravsamhq/notify-slack-action@v2
-        if: always()
+        # the Slack webhook secret also exists only on upstream
+        if: ${{ always() && github.repository == 'cloud-custodian/cloud-custodian' }}
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_CI_HOOK }}
         with:
