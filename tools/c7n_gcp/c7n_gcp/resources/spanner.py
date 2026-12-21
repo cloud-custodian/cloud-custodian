@@ -1,10 +1,13 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+from c7n.exceptions import PolicyValidationError
 from c7n.utils import type_schema, local_session
+from c7n.filters.core import ListItemFilter
 from c7n_gcp.actions import MethodAction, SetIamPolicy
 from c7n_gcp.filters import IamPolicyFilter, TimeRangeFilter
 from c7n_gcp.provider import resources
 from c7n_gcp.query import QueryResourceManager, TypeInfo, ChildTypeInfo, ChildResourceManager
+from c7n_gcp.utils import parse_protobuf_duration_to_seconds
 
 
 @resources.register('spanner-instance')
@@ -183,6 +186,117 @@ class SpannerInstancePatch(MethodAction):
         return result
 
 
+@SpannerInstance.action_registry.register('set-autoscaling')
+class SpannerInstanceSetAutoscaling(MethodAction):
+    """Enable or update managed autoscaling on a Spanner instance.
+
+    Limits are given either in nodes (``minNodes`` / ``maxNodes``) or in
+    processing units (``minProcessingUnits`` / ``maxProcessingUnits``), not
+    both. ``storageUtilizationPercent`` is required; the CPU targets are
+    optional.
+
+    The maximum can be at most 10 times the minimum.
+
+    The autoscaling limits are replaced. Targets not given in the policy keep
+    their current values, and any existing ``asymmetricAutoscalingOptions`` on
+    the instance are kept.
+
+    Managed autoscaling requires the ENTERPRISE or ENTERPRISE_PLUS edition,
+    so instances on any other edition are skipped with a warning.
+
+    GCP action is https://cloud.google.com/spanner/docs/reference/rest/v1/projects.instances/patch
+
+    :Example:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: gcp-spanner-instance-enable-autoscaling
+            resource: gcp.spanner-instance
+            filters:
+              - type: value
+                key: instanceType
+                value: PROVISIONED
+              - type: value
+                key: edition
+                op: in
+                value: [ENTERPRISE, ENTERPRISE_PLUS]
+              - type: value
+                key: autoscalingConfig
+                value: absent
+            actions:
+              - type: set-autoscaling
+                minNodes: 1
+                maxNodes: 3
+                highPriorityCpuUtilizationPercent: 65
+                storageUtilizationPercent: 95
+    """
+    node_limits = ('minNodes', 'maxNodes')
+    processing_unit_limits = ('minProcessingUnits', 'maxProcessingUnits')
+    target_keys = (
+        'highPriorityCpuUtilizationPercent',
+        'totalCpuUtilizationPercent',
+        'storageUtilizationPercent',
+    )
+
+    schema = type_schema(
+        'set-autoscaling',
+        required=['storageUtilizationPercent'],
+        minNodes={'type': 'integer', 'minimum': 1},
+        maxNodes={'type': 'integer', 'minimum': 1},
+        minProcessingUnits={'type': 'integer', 'minimum': 1000, 'multipleOf': 1000},
+        maxProcessingUnits={'type': 'integer', 'minimum': 1000, 'multipleOf': 1000},
+        highPriorityCpuUtilizationPercent={'type': 'integer', 'minimum': 10, 'maximum': 90},
+        totalCpuUtilizationPercent={'type': 'integer', 'minimum': 10, 'maximum': 90},
+        storageUtilizationPercent={'type': 'integer', 'minimum': 10, 'maximum': 99},
+    )
+    method_spec = {'op': 'patch'}
+    method_perm = 'update'
+    # https://cloud.google.com/spanner/docs/managed-autoscaler
+    attr_filter = ('edition', ('ENTERPRISE', 'ENTERPRISE_PLUS'))
+    max_limit_ratio = 10
+
+    def validate(self):
+        super().validate()
+        has_nodes = any(k in self.data for k in self.node_limits)
+        has_units = any(k in self.data for k in self.processing_unit_limits)
+        if has_nodes == has_units:
+            raise PolicyValidationError(
+                f"{self.type} requires either {' / '.join(self.node_limits)} or "
+                f"{' / '.join(self.processing_unit_limits)}, not both, on {self.manager.data}")
+        low, high = self.node_limits if has_nodes else self.processing_unit_limits
+        if low not in self.data or high not in self.data:
+            raise PolicyValidationError(
+                f"{self.type} requires both {low} and {high} on {self.manager.data}")
+        if self.data[low] > self.data[high]:
+            raise PolicyValidationError(
+                f"{self.type} {low} must not exceed {high} on {self.manager.data}")
+        if self.data[high] > self.max_limit_ratio * self.data[low]:
+            raise PolicyValidationError(
+                f"{self.type} {high} must not exceed {self.max_limit_ratio} times {low} "
+                f"on {self.manager.data}")
+        return self
+
+    def get_resource_params(self, model, resource):
+        limits = {k: self.data[k]
+                  for k in self.node_limits + self.processing_unit_limits
+                  if k in self.data}
+        existing = resource.get('autoscalingConfig', {})
+        targets = dict(existing.get('autoscalingTargets', {}))
+        targets.update({k: self.data[k] for k in self.target_keys if k in self.data})
+        config = {'autoscalingLimits': limits, 'autoscalingTargets': targets}
+        asymmetric = existing.get('asymmetricAutoscalingOptions')
+        if asymmetric:
+            config['asymmetricAutoscalingOptions'] = asymmetric
+        return {'name': resource['name'],
+                'body': {
+                    'instance': {
+                        'name': resource['name'],
+                        'autoscalingConfig': config,
+                    },
+                    'fieldMask': 'autoscalingConfig'}}
+
+
 SpannerInstance.action_registry.register('set-iam-policy', SetIamPolicy)
 
 
@@ -226,6 +340,57 @@ class SpannerDatabaseInstance(ChildResourceManager):
                 'get', {
                     'name': resource_info['resourceName']}
             )
+
+
+@SpannerDatabaseInstance.filter_registry.register('backup-schedule')
+class SpannerDatabaseBackupScheduleFilter(ListItemFilter):
+    """Filter Spanner database instances by their backup schedules.
+
+    Fetches all backup schedules for each database and matches them against
+    the given ``attrs``.  The ``retentionDuration`` field is normalized
+    from a protobuf duration string (for example ``"2592000s"``) to integer
+    seconds so that numeric operators (``gt``, ``lt``, etc.) work correctly.
+
+    :example:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: spanner-database-excessive-backup-retention
+            resource: gcp.spanner-database-instance
+            filters:
+              - type: backup-schedule
+                attrs:
+                  - type: value
+                    key: retentionDuration
+                    op: gt
+                    value: 2592000
+    """
+
+    schema = type_schema(
+        'backup-schedule',
+        attrs={'$ref': '#/definitions/filters_common/list_item_attrs'}
+    )
+    annotate_items = True
+    permissions = ('spanner.backupSchedules.list',)
+
+    def get_item_values(self, resource):
+        session = local_session(self.manager.session_factory)
+        client = session.client(
+            service_name='spanner',
+            version='v1',
+            component='projects.instances.databases.backupSchedules'
+        )
+        schedules = client.execute_command(
+            'list', {'parent': resource['name']}
+        ).get('backupSchedules', [])
+
+        for schedule in schedules:
+            schedule['retentionDuration'] = parse_protobuf_duration_to_seconds(
+                schedule.get('retentionDuration')
+            )
+
+        return schedules
 
 
 @SpannerDatabaseInstance.filter_registry.register('iam-policy')

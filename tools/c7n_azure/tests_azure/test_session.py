@@ -393,6 +393,20 @@ class SessionTest(BaseTest):
         self.assertEqual(AZURE_CHINA_CLOUD.endpoints.management + ".default",
                          client._config.credential_scopes[0])
 
+    @pytest.mark.skiplive
+    def test_get_client_subscription_override(self):
+        s = Session(cloud_endpoints=AZURE_US_GOV_CLOUD)
+        other_subscription_id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        client = s.client(
+            'azure.mgmt.storage.StorageManagementClient',
+            subscription_id=other_subscription_id)
+        assert client._config.subscription_id == other_subscription_id
+        assert client._client._base_url == AZURE_US_GOV_CLOUD.endpoints.resource_manager
+        assert client._config.credential_scopes == [
+            AZURE_US_GOV_CLOUD.endpoints.management + ".default"]
+        default = s.client('azure.mgmt.storage.StorageManagementClient')
+        assert default._config.subscription_id == s.subscription_id
+
     # This test won't run with real credentials unless the
     # tenant is actually in Azure US Government
     @pytest.mark.skiplive

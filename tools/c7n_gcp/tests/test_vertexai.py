@@ -3,6 +3,7 @@
 
 import os
 import json
+import pickle
 import time
 import logging
 from datetime import datetime, timedelta, timezone
@@ -11,11 +12,17 @@ import pytest
 from google.api_core.client_options import ClientOptions
 from googleapiclient.errors import HttpError
 from pytest_terraform import terraform
-from c7n.exceptions import PolicyExecutionError
+from google.auth.credentials import AnonymousCredentials
+from googleapiclient import discovery
+
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.filters.core import FilterValidationError
 from c7n_gcp.client import get_default_project
 from gcp_common import BaseTest
-from c7n_gcp.resources.vertexai import VertexAIEndpoint, VertexAIPublisherModel
+from c7n_gcp.provider import resources
+from c7n_gcp.resources.vertexai import (
+    VertexAIQueryManager, VertexAITypeInfo,
+    VERTEXAI_REGION_DATA_PATH, VertexAIEndpoint, VertexAIPublisherModel)
 
 
 def _make_http_error(
@@ -42,17 +49,20 @@ class VertexAIJobs:
     test.
 
     Tracks every job created via create() and cleans them up (cancel, poll
-    for a terminal state, then delete) even if the test itself fails.
+    for a terminal state, then delete) even if the test itself fails. Pass
+    ``deletable=False`` for job types whose API has no delete method (e.g.
+    Tuning Jobs), which are only cancelled.
     """
     TERMINAL_STATES = {
         'JOB_STATE_SUCCEEDED', 'JOB_STATE_FAILED',
         'JOB_STATE_CANCELLED', 'JOB_STATE_EXPIRED'
     }
 
-    def __init__(self, test, component, location='us-central1'):
+    def __init__(self, test, component, location='us-central1', deletable=True):
         self.test = test
         self.component = component
         self.location = location
+        self.deletable = deletable
         self.created = []
 
     def _client(self, session):
@@ -77,14 +87,37 @@ class VertexAIJobs:
         Returns the last fetched job, or None if the job no longer exists
         (a 404 while polling, e.g. it was already deleted).
         """
+        return self.poll_state(client, name, self.TERMINAL_STATES, attempts)
+
+    def poll_state(self, client, name, states, attempts=6):
+        """Poll a job until its state is one of ``states``.
+
+        Returns the last fetched job, or None if the job no longer exists.
+        """
+        return self.poll(client, name, lambda job: job.get('state') in states, attempts)
+
+    def poll(self, client, name, predicate, attempts=6, description=None):
+        """Poll a job until ``predicate(job)`` is true.
+
+        Prints progress when a ``description`` of the awaited condition is
+        given. Returns the last fetched job, or None if the job no longer
+        exists.
+        """
+        if description:
+            print(f'\nWaiting for {name} {description}...')
         job = None
-        for _ in range(attempts):
+        for attempt in range(1, attempts + 1):
             try:
                 job = client.execute_query('get', {'name': name})
             except HttpError:
                 return None
-            if job.get('state') in self.TERMINAL_STATES:
+            if predicate(job):
+                if description:
+                    print(f'  Check {attempt}/{attempts}: {job.get("state")}, done')
                 return job
+            if description:
+                print(f'  Check {attempt}/{attempts}: {job.get("state")}, '
+                      f'retrying in 10 seconds...')
             if self.test.recording:
                 time.sleep(10)
         return job
@@ -95,6 +128,9 @@ class VertexAIJobs:
                 client.execute_command('cancel', {'name': name})
             except HttpError:
                 pass
+
+            if not self.deletable:
+                continue
 
             # Cancellation is asynchronous, poll for a terminal state before
             # attempting delete, otherwise delete fails with FAILED_PRECONDITION.
@@ -2794,7 +2830,8 @@ def test_vertexai_hp_tuning_job_cancel_and_delete(
 
 @pytest.mark.parametrize(
     'resource',
-    ['gcp.vertex-ai-custom-job', 'gcp.vertex-ai-hyperparameter-tuning-job'],
+    ['gcp.vertex-ai-custom-job', 'gcp.vertex-ai-hyperparameter-tuning-job',
+     'gcp.vertex-ai-tuning-job'],
     )
 def test_vertexai_job_cancel_skips_non_cancellable_states(test, resource):
     """The cancel action skips jobs that aren't in a cancellable state."""
@@ -3129,3 +3166,658 @@ def test_vertexai_metadata_store_artifact_filtering(test, vertexai_metadata_stor
     resources = policy.run()
     assert len(resources) == 1
     assert resources[0]['displayName'] == 'c7n-test-artifact-unlabeled'
+
+# The query block reaches the API as request parameters, and flight data
+# cannot see that. recorder.py keys a fixture on method, host and path, with
+# the query string dropped, and stores only the response, so a replay test
+# passes whether or not a parameter was sent. These capture the call instead.
+
+
+class _StubClient:
+
+    def __init__(self, calls, component=None, pages=None):
+        self.calls = calls
+        self.component = component
+        self.pages = pages or [{}]
+
+    def execute_paged_query(self, verb, params):
+        self.calls.append((self.component, verb, dict(params)))
+        yield from self.pages
+
+
+def _capture_calls(test, policy_data, pages_for=None):
+    """Run a policy against stub clients and return the calls it made.
+
+    Goes through resources() rather than _fetch_resources, so the real
+    location manager runs and the cache key and region fan-out are live.
+    """
+    calls = []
+    policy = test.load_policy(policy_data)
+
+    def client(session, location, component):
+        return _StubClient(calls, component, pages_for and pages_for(component))
+
+    with patch('c7n_gcp.resources.vertexai.local_session') as session:
+        session.return_value.get_default_project.return_value = 'test-project'
+        with patch.object(
+                policy.resource_manager, 'get_location_client', side_effect=client):
+            policy.resource_manager.resources()
+    return calls
+
+
+def test_vertexai_query_params_reach_the_api(test):
+    """Every key but location is a request parameter for the list call."""
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-custom-job-params',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [
+             {'location': 'us-central1'},
+             {'filter': 'state="JOB_STATE_FAILED"'}]})
+
+    assert len(calls) == 1
+    _, verb, params = calls[0]
+    assert verb == 'list'
+    assert params['filter'] == 'state="JOB_STATE_FAILED"'
+    assert params['parent'].endswith('/locations/us-central1')
+    assert set(params) == {'filter', 'parent'}
+
+
+def test_vertexai_query_without_params_sends_only_parent(test):
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-custom-job-no-params',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [{'location': 'us-central1'}]})
+
+    assert len(calls) == 1
+    assert set(calls[0][2]) == {'parent'}
+
+
+def test_vertexai_query_params_reach_every_location(test):
+    """A multi-region enumerator has to carry the query into each region,
+    otherwise the unfiltered ones quietly return everything.
+    """
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-custom-job-every-location',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [
+             {'location': 'us-central1'},
+             {'location': 'us-east1'},
+             {'filter': 'state="JOB_STATE_FAILED"'}]})
+
+    assert len(calls) == 2
+    assert all(p['filter'] == 'state="JOB_STATE_FAILED"' for _, _, p in calls)
+    assert {p['parent'].rsplit('/', 1)[-1] for _, _, p in calls} == {
+        'us-central1', 'us-east1'}
+
+
+def test_vertexai_filter_only_query_reaches_all_regions(test):
+    """A query naming no location still enumerates every region, and each
+    one carries the filter.
+    """
+    with open(VERTEXAI_REGION_DATA_PATH) as fh:
+        region_count = len(json.load(fh))
+
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-custom-job-filter-only',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [{'filter': 'state="JOB_STATE_FAILED"'}]})
+
+    assert len(calls) == region_count
+    assert all(p['filter'] == 'state="JOB_STATE_FAILED"' for _, _, p in calls)
+
+
+def test_vertexai_artifact_query_params_reach_the_artifact_call(test):
+    """Artifacts enumerate through their own fetch, and metadataStores.list
+    accepts none of these parameters.
+    """
+    # two stores, so forwarding the filter to only the first one fails here
+    stores_page = [{'metadataStores': [
+        {'name': 'projects/p/locations/us-central1/metadataStores/default'},
+        {'name': 'projects/p/locations/us-central1/metadataStores/second'}]}]
+
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-artifact-filter',
+         'resource': 'gcp.vertex-ai-metadata-store-artifact',
+         'query': [
+             {'location': 'us-central1'},
+             {'filter': 'display_name="keep"'}]},
+        pages_for=lambda component: (
+            stores_page if component.endswith('metadataStores') else [{}]))
+
+    stores = [p for c, _, p in calls if c.endswith('metadataStores')]
+    artifacts = [p for c, _, p in calls if c.endswith('artifacts')]
+
+    assert len(stores) == 1
+    assert set(stores[0]) == {'parent'}
+
+    assert len(artifacts) == 2
+    assert [a['filter'] for a in artifacts] == ['display_name="keep"'] * 2
+    assert sorted(a['parent'] for a in artifacts) == [
+        'projects/p/locations/us-central1/metadataStores/default',
+        'projects/p/locations/us-central1/metadataStores/second']
+
+
+def test_vertexai_query_cache_key_varies(test):
+    """get_cache_key carries no policy name and no region, so whatever the
+    query resolves to is the only thing separating two policies.
+    """
+
+    # c7n/cache.py keys on pickle bytes, not dict equality
+    def cache_key(query, **config):
+        policy = test.load_policy(
+            {'name': 'vertexai-custom-job-cache-key',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': query},
+            config=config or None)
+        manager = policy.resource_manager
+        return pickle.dumps(manager.get_cache_key(manager.get_resource_query()))
+
+    central = [{'location': 'us-central1'}]
+    east = [{'location': 'us-east1'}]
+    failed = 'state="JOB_STATE_FAILED"'
+    running = 'state="JOB_STATE_RUNNING"'
+
+    assert cache_key(central) == cache_key(central)
+    assert cache_key(central) != cache_key(east)
+    assert cache_key(central) != cache_key(central + [{'filter': failed}])
+
+    # the filter VALUE has to reach the key, not just its presence
+    assert (cache_key(central + [{'filter': failed}])
+            != cache_key(central + [{'filter': running}]))
+
+    # and so does a region that came from -r rather than from the query
+    only_filter = [{'filter': failed}]
+    assert (cache_key(only_filter, regions=['us-central1'])
+            != cache_key(only_filter, regions=['us-east1']))
+
+
+@pytest.mark.parametrize('query,expected', [
+    ([{'filter': None}], 'non-empty string'),
+    ([{'filter': ''}], 'non-empty string'),
+    ([{'filter': '   '}], 'non-empty string'),
+    ([{'filter': {'state': 'x'}}], 'non-empty string'),
+    ([{'filter': ['a', 'b']}], 'non-empty string'),
+    ([{'location': 'us-central-1'}], 'not a Vertex AI region'),
+    ([{'location': 'US-CENTRAL1'}], 'not a Vertex AI region'),
+    ([{'location': None}], 'non-empty string'),
+    ([{'location': ['us-central1']}], 'non-empty string'),
+])
+def test_vertexai_query_rejects_bad_value(test, query, expected):
+    """See _validate_query_value, an empty filter is the dangerous one."""
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-bad-value',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': query})
+    assert expected in str(caught.value)
+
+
+def test_vertexai_query_accepts_good_values(test):
+    policy = test.load_policy(
+        {'name': 'vertexai-custom-job-good-values',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'query': [
+             {'location': 'us-central1'},
+             {'filter': 'create_time>"2026-11-01T00:00:00Z"'}]})
+
+    assert policy.resource_manager.get_resource_query() == {
+        'filter': 'create_time>"2026-11-01T00:00:00Z"'}
+
+
+@pytest.mark.parametrize('param,value', [
+    ('pageSize', 50),
+    ('readMask', 'displayName'),
+    ('parent', 'projects/p/locations/us-central1'),
+    ('pageToken', 'abc'),
+    ('orderBy', 'create_time desc'),
+    ('gdcZone', 'us-central1-a'),
+    ('locations', 'us-central1'),   # the typo that silently widened to all
+])
+def test_vertexai_query_rejects_keys_outside_the_allowlist(test, param, value):
+    """The list method takes most of these and a policy still may not.
+
+    parent and pageToken belong to c7n, the rest cannot narrow a result set
+    or would drop fields the actions need, and a near miss like locations
+    used to widen one region into every region.
+    """
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-endpoint-unexposed-param',
+             'resource': 'gcp.vertex-ai-endpoint',
+             'query': [{param: value}]})
+    assert f"got ['{param}']" in str(caught.value)
+
+
+@pytest.mark.parametrize('query', ['us-central1', ['us-central1'], [None]])
+def test_vertexai_query_rejects_non_object_entries(test, query):
+    """set() over a string names every character, so guard the shape first.
+
+    The core schema catches this before validate under the cli, but a policy
+    built in process does not go through it.
+    """
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-bad-shape',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': query},
+            validate=False)
+    assert 'objects' in str(caught.value)
+
+
+def test_vertexai_query_rejects_mixed_location_entry(test):
+    """A filter beside a location reads as scoping that one region.
+
+    It is not. get_resource_query flattens every entry into one dict, so the
+    filter goes to all of them. Reject the shape rather than honour a
+    reading the API cannot support.
+    """
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-mixed-entry',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': [
+                 {'location': 'us-central1', 'filter': 'state="JOB_STATE_FAILED"'},
+                 {'location': 'us-east1'}]})
+    assert 'mixes location' in str(caught.value)
+
+
+def test_vertexai_query_rejects_repeated_param(test):
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-two-filters',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'query': [
+                 {'filter': 'state="JOB_STATE_FAILED"'},
+                 {'filter': 'display_name="x"'}]})
+    assert 'more than once' in str(caught.value)
+
+
+def test_vertexai_query_param_rejected_in_event_mode(test):
+    """get_resource serves event modes and never sees the query, so a
+    filter there would silently apply in pull mode only.
+    """
+    with pytest.raises(PolicyValidationError) as caught:
+        test.load_policy(
+            {'name': 'vertexai-custom-job-event-filter',
+             'resource': 'gcp.vertex-ai-custom-job',
+             'mode': {
+                 'type': 'gcp-audit',
+                 'methods': [
+                     'google.cloud.aiplatform.v1.JobService.CreateCustomJob']},
+             'query': [{'filter': 'state="JOB_STATE_FAILED"'}]})
+    assert 'gcp-audit' in str(caught.value)
+
+
+def test_vertexai_location_only_query_allowed_in_event_mode(test):
+    """location is c7n's own key, not a request parameter, so it stays legal."""
+    policy = test.load_policy(
+        {'name': 'vertexai-custom-job-event-location',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'mode': {
+             'type': 'gcp-audit',
+             'methods': ['google.cloud.aiplatform.v1.JobService.CreateCustomJob']},
+         'query': [{'location': 'us-central1'}]})
+
+    assert policy.resource_manager.get_resource_query() is None
+
+
+def test_vertexai_query_param_allowed_in_periodic_mode(test):
+    """gcp-periodic runs PullMode, so the query does reach the list call."""
+    policy = test.load_policy(
+        {'name': 'vertexai-custom-job-periodic-filter',
+         'resource': 'gcp.vertex-ai-custom-job',
+         'mode': {
+             'type': 'gcp-periodic',
+             'schedule': '0 * * * *',
+             'service-account': 'c7n@cloud-custodian.iam.gserviceaccount.com'},
+         'query': [{'filter': 'state="JOB_STATE_FAILED"'}]})
+
+    assert policy.resource_manager.get_resource_query() == {
+        'filter': 'state="JOB_STATE_FAILED"'}
+
+
+def test_vertexai_query_params_match_the_api():
+    """Every declared query param has to be one the client will accept.
+
+    The stub clients above accept any keyword, so nothing else catches a
+    resource declaring a parameter its list method does not take. That would
+    surface as a TypeError from googleapiclient part way through a real run.
+    A wrong value type raises ValueError, which still proves the name is good.
+    """
+    service = discovery.build(
+        'aiplatform', 'v1', static_discovery=True,
+        credentials=AnonymousCredentials(), cache_discovery=False)
+
+    assert not set(VertexAITypeInfo.query_params) & {'parent', 'pageToken'}, (
+        'the shared floor lets a policy set a parameter c7n owns')
+
+    checked = 0
+    for name, klass in sorted(resources.items()):
+        if not (isinstance(klass, type)
+                and issubclass(klass, VertexAIQueryManager)):
+            continue
+        checked += 1
+
+        segments = klass.resource_type.component.split('.')
+        component = service
+        for segment in segments:
+            component = getattr(component, segment)()
+
+        # each nesting level adds a segment to the parent, and the generated
+        # method checks it against a pattern before it checks anything else
+        parent = '/'.join(f'{segment}/x' for segment in segments[:-1])
+
+        declared = set(klass.resource_type.query_params)
+        assert not declared & {'parent', 'pageToken'}, (
+            f'gcp.{name} lets a policy set a parameter c7n owns')
+
+        for param in declared:
+            try:
+                component.list(parent=parent, **{param: 1})
+            except TypeError as error:
+                raise AssertionError(
+                    f'gcp.{name} declares {param!r}, which '
+                    f'{klass.resource_type.component}.list rejects') from error
+            except ValueError:
+                pass
+
+    # an empty registry would walk the loop zero times and pass
+    assert checked, 'no Vertex AI query managers were checked'
+
+
+@pytest.fixture
+def create_tuning_job(test):
+    """Create short-lived Vertex AI Tuning Jobs for a test.
+
+    Yields a function ``(display_name, training_data_uri, **job_fields)``
+    that starts a single-epoch supervised fine-tuning job on a small Gemini
+    model. Extra keyword arguments (e.g. ``labels``, ``serviceAccount``) are
+    added to the job body. Tuning Jobs have no delete API, so every job
+    created is only cancelled after the test completes.
+    """
+    jobs = VertexAIJobs(test, 'projects.locations.tuningJobs', deletable=False)
+
+    def _create_tuning_job(display_name, training_data_uri, **job_fields):
+        job_spec = {
+            'baseModel': 'gemini-2.5-flash-lite',
+            'tunedModelDisplayName': display_name,
+            'supervisedTuningSpec': {
+                'trainingDatasetUri': training_data_uri,
+                'hyperParameters': {'epochCount': 1},
+            },
+            **job_fields
+        }
+        # The Tuning Service Agent's grant on a custom service account can
+        # take several minutes to propagate after the Terraform apply, and
+        # until then create is rejected. Retry that rejection only.
+        attempts = 10
+        print(f'\nCreating tuning job {display_name}...')
+        for attempt in range(1, attempts + 1):
+            try:
+                job = jobs.create(job_spec)
+            except HttpError as e:
+                if 'serviceAccountTokenCreator' not in str(e) or attempt == attempts:
+                    raise
+                print(f'  Attempt {attempt}/{attempts}: waiting on service account '
+                      f'IAM propagation, retrying in 30 seconds...')
+                if test.recording:
+                    time.sleep(30)
+                continue
+            print(f'  Attempt {attempt}/{attempts}: created {job["name"]}')
+            return job
+
+    try:
+        yield _create_tuning_job
+    finally:
+        jobs.cleanup()
+
+
+def tuning_job_client(test):
+    return test.session_factory().client(
+        'aiplatform', 'v1', 'projects.locations.tuningJobs',
+        client_options=ClientOptions(
+            api_endpoint='https://us-central1-aiplatform.googleapis.com'))
+
+
+@terraform('vertexai_tuning_job', scope='module')
+def test_vertexai_tuning_job_query(test, vertexai_tuning_job, create_tuning_job):
+    """Test listing, filtering, and generating URNs for a Tuning Job."""
+    outputs = vertexai_tuning_job.outputs
+    display_name = outputs['job_display_name']['value']
+
+    test.session_factory = test.replay_flight_data('vertexai_tuning_job_query')
+
+    create_tuning_job(display_name, outputs['training_data_uri']['value'])
+
+    policy = test.load_policy(
+        {'name': 'vertexai-tuning-job-query',
+         'resource': 'gcp.vertex-ai-tuning-job',
+         'query': [{'location': 'us-central1'}],
+         'filters': [
+             {'type': 'value',
+              'key': 'tunedModelDisplayName',
+              'value': display_name}
+         ]},
+        session_factory=test.session_factory)
+
+    resources = policy.run()
+    assert len(resources) == 1
+    assert resources[0]['tunedModelDisplayName'] == display_name
+
+    urns = policy.resource_manager.get_urns(resources)
+    assert len(urns) == 1
+    assert urns[0].startswith('gcp:aiplatform:us-central1:')
+    assert ':tuning-job/' in urns[0]
+
+
+@terraform('vertexai_tuning_job', scope='module')
+def test_vertexai_tuning_job_cancel(test, vertexai_tuning_job, create_tuning_job):
+    """Test cancelling a Tuning Job via the ``cancel`` action."""
+    outputs = vertexai_tuning_job.outputs
+    display_name = outputs['job_display_name']['value'] + '-cancel'
+
+    test.session_factory = test.replay_flight_data('vertexai_tuning_job_cancel')
+
+    job_name = create_tuning_job(
+        display_name, outputs['training_data_uri']['value'])['name']
+
+    policy = test.load_policy(
+        {'name': 'vertexai-tuning-job-cancel',
+         'resource': 'gcp.vertex-ai-tuning-job',
+         'query': [{'location': 'us-central1'}],
+         'filters': [{'type': 'value', 'key': 'name', 'value': job_name}],
+         'actions': [{'type': 'cancel'}]},
+        session_factory=test.session_factory)
+
+    resources = policy.run()
+    assert len(resources) == 1
+    assert resources[0]['name'] == job_name
+
+    job = VertexAIJobs(test, 'projects.locations.tuningJobs').poll_terminal_state(
+        tuning_job_client(test), job_name, attempts=30)
+    assert job is not None
+    assert job['state'] == 'JOB_STATE_CANCELLED'
+
+
+@terraform('vertexai_tuning_job', scope='module')
+def test_vertexai_tuning_job_field_filters(test, vertexai_tuning_job, create_tuning_job):
+    """Test filtering a running Tuning Job on the fields its policies use.
+
+    Covers ``state`` and ``startTime`` (runtime limit), ``serviceAccount``
+    (approved service accounts), and the ``owner``, ``dataset-id`` and
+    ``data-classification`` labels (required metadata).
+    """
+    # Recording in a project that has never run a Tuning Job: Google only
+    # creates the Tuning Service Agent on a project's first tuning job, so
+    # the fixture's token creator binding fails with "does not exist".
+    # Temporarily comment out ``tuning_agent_token_creator`` in the
+    # Terraform fixture, record another tuning job test (e.g.
+    # test_vertexai_tuning_job_cancel) to create the agent, then restore it
+    # and record this test.
+    outputs = vertexai_tuning_job.outputs
+    display_name = outputs['job_display_name']['value'] + '-filters'
+    service_account = outputs['service_account_email']['value']
+
+    test.session_factory = test.replay_flight_data('vertexai_tuning_job_field_filters')
+
+    job_name = create_tuning_job(
+        display_name, outputs['training_data_uri']['value'],
+        serviceAccount=service_account,
+        labels={
+            'owner': 'c7n-test',
+            'dataset-id': 'c7n-addition',
+            'data-classification': 'confidential',
+        })['name']
+
+    # startTime is only set once the job starts running, and the API only
+    # returns serviceAccount some time after the job is created.
+    job = VertexAIJobs(test, 'projects.locations.tuningJobs').poll(
+        tuning_job_client(test), job_name,
+        lambda job: job.get('state') == 'JOB_STATE_RUNNING' and 'serviceAccount' in job,
+        attempts=60, description='to be running with its service account')
+    assert job is not None
+    assert job['state'] == 'JOB_STATE_RUNNING'
+    assert job['serviceAccount'] == service_account
+
+    policy = test.load_policy(
+        {'name': 'vertexai-tuning-job-field-filters',
+         'resource': 'gcp.vertex-ai-tuning-job',
+         'query': [{'location': 'us-central1'}],
+         'filters': [
+             {'type': 'value', 'key': 'name', 'value': job_name},
+             {'type': 'value', 'key': 'state', 'value': 'JOB_STATE_RUNNING'},
+             {'type': 'value', 'key': 'startTime', 'value_type': 'age',
+              'op': 'greater-than', 'value': 0},
+             {'type': 'value', 'key': 'serviceAccount', 'op': 'in',
+              'value': [service_account]},
+             {'type': 'value', 'key': 'labels.owner', 'op': 'regex',
+              'value': '^[a-z0-9._@+-]+$'},
+             {'type': 'value', 'key': 'labels."dataset-id"', 'op': 'regex',
+              'value': '^[a-z0-9._-]+$'},
+             {'type': 'value', 'key': 'labels."data-classification"', 'op': 'in',
+              'value': ['public', 'private', 'confidential', 'restricted']},
+         ]},
+        session_factory=test.session_factory)
+
+    resources = policy.run()
+    assert len(resources) == 1
+    assert resources[0]['name'] == job_name
+
+
+@terraform('vertexai_tuning_job', scope='module')
+def test_vertexai_tuning_job_missing_metadata(test, vertexai_tuning_job, create_tuning_job):
+    """Test that a Tuning Job without labels or a service account is flagged.
+
+    Mirrors the required-metadata and approved-service-account policies:
+    absent labels fail the ``not`` blocks, and an unset ``serviceAccount``
+    is ``not-in`` the approved list.
+    """
+    outputs = vertexai_tuning_job.outputs
+    display_name = outputs['job_display_name']['value'] + '-bare'
+
+    test.session_factory = test.replay_flight_data('vertexai_tuning_job_missing_metadata')
+
+    job_name = create_tuning_job(
+        display_name, outputs['training_data_uri']['value'])['name']
+
+    policy = test.load_policy(
+        {'name': 'vertexai-tuning-job-missing-metadata',
+         'resource': 'gcp.vertex-ai-tuning-job',
+         'query': [{'location': 'us-central1'}],
+         'filters': [
+             {'type': 'value', 'key': 'name', 'value': job_name},
+             {'type': 'value', 'key': 'serviceAccount', 'op': 'not-in',
+              'value': [outputs['service_account_email']['value']]},
+             {'or': [
+                 {'not': [{'type': 'value', 'key': 'labels.owner',
+                           'op': 'regex', 'value': '^[a-z0-9._@+-]+$'}]},
+                 {'not': [{'type': 'value', 'key': 'labels."dataset-id"',
+                           'op': 'regex', 'value': '^[a-z0-9._-]+$'}]},
+                 {'not': [{'type': 'value', 'key': 'labels."data-classification"',
+                           'op': 'in',
+                           'value': ['public', 'private', 'confidential', 'restricted']}]},
+             ]},
+         ]},
+        session_factory=test.session_factory)
+
+    resources = policy.run()
+    assert len(resources) == 1
+    assert resources[0]['name'] == job_name
+
+
+def test_vertexai_tuning_job_unavailable_location(test, caplog):
+    """A location that rejects listing Tuning Jobs is skipped, not fatal.
+
+    me-central2 answers tuningJobs.list with a 403 even though the rest of
+    Vertex AI is available there.
+    """
+    test.session_factory = test.replay_flight_data('vertexai_tuning_job_unavailable_location')
+
+    policy = test.load_policy(
+        {'name': 'vertexai-tuning-job-unavailable-location',
+         'resource': 'gcp.vertex-ai-tuning-job',
+         'query': [
+             {'location': 'us-central1'},
+             {'location': 'me-central2'}
+         ]},
+        session_factory=test.session_factory)
+
+    resources = policy.run()
+
+    assert resources
+    assert {r['c7n:location']['name'] for r in resources} == {'us-central1'}
+    assert 'tuning jobs are not available there' in caplog.text
+    assert "locations/me-central2" in caplog.text
+
+
+def test_vertexai_tuning_job_query_filter_reaches_the_api(test):
+    """The query filter goes to tuningJobs.list rather than being dropped."""
+    calls = _capture_calls(
+        test,
+        {'name': 'vertexai-tuning-job-filter',
+         'resource': 'gcp.vertex-ai-tuning-job',
+         'query': [
+             {'location': 'us-central1'},
+             {'filter': 'state="JOB_STATE_RUNNING"'}]})
+
+    assert len(calls) == 1
+    component, verb, params = calls[0]
+    assert component == 'projects.locations.tuningJobs'
+    assert verb == 'list'
+    assert params['filter'] == 'state="JOB_STATE_RUNNING"'
+    assert set(params) == {'filter', 'parent'}
+
+
+def test_vertexai_tuning_job_permission_denied_fails(test):
+    """A 403 that is not LOCATION_POLICY_VIOLATED is a real access problem,
+    so the policy fails instead of reporting no tuning jobs there.
+    """
+    policy = test.load_policy(
+        {'name': 'vertexai-tuning-job-permission-denied',
+         'resource': 'gcp.vertex-ai-tuning-job',
+         'query': [{'location': 'us-central1'}]})
+    manager = policy.resource_manager
+    session = Mock()
+    session.get_default_project.return_value = 'cloud-custodian'
+    location_manager = Mock()
+    location_manager.resources.return_value = [{'name': 'us-central1'}]
+    client = Mock()
+    error = _make_http_error(
+        403, "Permission 'aiplatform.tuningJobs.list' denied on resource",
+        reason='forbidden')
+    client.execute_paged_query.side_effect = error
+
+    with (
+        patch('c7n_gcp.resources.vertexai.local_session', return_value=session),
+        patch.object(manager, 'get_resource_manager', return_value=location_manager),
+        patch.object(manager, 'get_location_client', return_value=client),
+        pytest.raises(HttpError) as raised,
+        ):
+        manager._fetch_resources({})
+
+    assert raised.value is error
