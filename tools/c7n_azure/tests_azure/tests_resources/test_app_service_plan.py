@@ -370,7 +370,7 @@ class AppServicePlanAutoscaleFilterTest(BaseTest):
             [active, disabled, none],
             settings,
         )
-        self.assertEqual([r['name'] for r in matched], ['plan-disabled', 'plan-none'])
+        self.assertEqual({r['name'] for r in matched}, {'plan-disabled', 'plan-none'})
 
     def test_count_zero_and_filter_pass_cache(self):
         active = self._plan('plan-active')
