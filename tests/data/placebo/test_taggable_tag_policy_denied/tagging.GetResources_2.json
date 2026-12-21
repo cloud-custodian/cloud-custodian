@@ -1,0 +1,27 @@
+{
+    "status_code": 200,
+    "data": {
+        "PaginationToken": "",
+        "ResourceTagMappingList": [
+            {
+                "ResourceARN": "arn:aws:ec2:us-east-1:644160558196:security-group/sg-0a1b2c3d4e5f60003",
+                "Tags": [
+                    {
+                        "Key": "Name",
+                        "Value": "web"
+                    }
+                ],
+                "ComplianceDetails": {
+                    "NoncompliantKeys": [],
+                    "KeysWithNoncompliantValues": [],
+                    "MissingTagKeys": [
+                        "Owner",
+                        "Env"
+                    ],
+                    "ComplianceStatus": false
+                }
+            }
+        ],
+        "ResponseMetadata": {}
+    }
+}
