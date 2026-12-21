@@ -8,6 +8,7 @@ from c7n_gcp.utils import (
     canonicalize_cloud_logging_filter,
     compare_cloud_logging_filters,
     parse_cloud_logging_filter,
+    parse_protobuf_duration_to_seconds,
 )
 
 
@@ -463,3 +464,27 @@ def test_compare_cloud_logging_filters_oversized_normal_form_is_possible(caplog)
     right = ' AND '.join(f'oversized{i}="c"' for i in range(9))
     assert _compare(left, right) is CloudLoggingOverlap.POSSIBLE
     assert "too complex to compare" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "duration,expected",
+    [
+        ("2592000s", 2592000),
+        ("3600.5s", 3600.5),
+        ("  3600s  ", 3600),
+        (None, None),
+    ],
+)
+def test_parse_protobuf_duration_to_seconds(duration, expected):
+    assert parse_protobuf_duration_to_seconds(duration) == expected
+
+
+@pytest.mark.parametrize("duration", ["3600", "not-a-numbers", "infs"])
+def test_parse_protobuf_duration_to_seconds_invalid_format(duration):
+    with pytest.raises(ValueError, match="Expected format <seconds>s"):
+        parse_protobuf_duration_to_seconds(duration)
+
+
+def test_parse_protobuf_duration_to_seconds_invalid_type():
+    with pytest.raises(ValueError, match="Expected protobuf duration as string"):
+        parse_protobuf_duration_to_seconds(3600)

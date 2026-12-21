@@ -42,6 +42,20 @@ class MemCacheTest(TestCase):
             {'hello': 'world'})
         mem_cache.close()
 
+    def test_values_are_isolated(self):
+        mem_cache = cache.InMemoryCache({})
+        key = {'resource': 'isolation'}
+        self.addCleanup(mem_cache.data.pop, cache.encode(key), None)
+        resources = [{'id': 'r1'}]
+        mem_cache.save(key, resources)
+
+        resources[0]['c7n:MatchedFilters'] = ['a']
+        cached = mem_cache.get(key)
+        self.assertEqual(cached, [{'id': 'r1'}])
+
+        cached[0]['c7n:MatchedFilters'] = ['b']
+        self.assertEqual(mem_cache.get(key), [{'id': 'r1'}])
+
 
 def test_sqlkv(tmp_path):
     kv = cache.SqlKvCache(config.Bag(cache=tmp_path / "cache.db", cache_period=60))

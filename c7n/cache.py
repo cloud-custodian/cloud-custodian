@@ -3,6 +3,7 @@
 """Provide basic caching services to avoid extraneous queries over
 multiple policies on the same resource type.
 """
+import copy
 import pickle  # nosec nosemgrep
 
 from datetime import datetime, timedelta
@@ -69,6 +70,10 @@ class NullCache(Cache):
 
 class InMemoryCache(Cache):
     # Running in a temporary environment, so keep as a cache.
+    #
+    # Filters annotate resources in place (e.g. c7n:MatchedFilters), so
+    # store and return copies, like SqlKvCache's pickle round trip, to keep
+    # one policy's annotations from leaking into another policy's results.
 
     __shared_state = {}
 
@@ -80,10 +85,10 @@ class InMemoryCache(Cache):
         return True
 
     def get(self, key):
-        return self.data.get(encode(key))
+        return copy.deepcopy(self.data.get(encode(key)))
 
     def save(self, key, data):
-        self.data[encode(key)] = data
+        self.data[encode(key)] = copy.deepcopy(data)
 
     def size(self):
         return sum(map(len, self.data.values()))
