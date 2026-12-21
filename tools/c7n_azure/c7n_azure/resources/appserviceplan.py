@@ -119,6 +119,74 @@ class AppServicePlanWebAppsFilter(ListItemFilter):
         return super().process(resources, event)
 
 
+@AppServicePlan.filter_registry.register("autoscale")
+class AppServicePlanAutoscaleFilter(ListItemFilter):
+    """Filter App Service Plans by Azure Monitor autoscale settings.
+
+    Matched settings are annotated on each resource under ``c7n:AutoscaleSettings``.
+    Requires ``Microsoft.Insights/autoscaleSettings/read``.
+
+    :example:
+
+    Find App Service Plans without an active autoscale setting (for example,
+    as a guard before running ``resize-plan``):
+
+    .. code-block:: yaml
+
+        policies:
+          - name: appserviceplan-without-active-autoscale
+            resource: azure.appserviceplan
+            filters:
+              - not:
+                  - type: autoscale
+                    attrs:
+                      - type: value
+                        key: properties.enabled
+                        value: true
+    """
+
+    schema = type_schema(
+        "autoscale",
+        attrs={"$ref": "#/definitions/filters_common/list_item_attrs"},
+        count={"type": "number"},
+        count_op={"$ref": "#/definitions/filters_common/comparison_operators"},
+    )
+    annotate_items = True
+    item_annotation_key = "c7n:AutoscaleSettings"
+    cache_key = "appserviceplan-autoscale-settings"
+
+    def process(self, resources, event=None):
+        if not resources:
+            return []
+        self._settings_by_target = self._get_settings_by_target()
+        return super().process(resources, event)
+
+    def _get_settings_by_target(self):
+        get_cache = getattr(self.manager, 'get_filter_pass_cache', None)
+        cache = get_cache() if callable(get_cache) else None
+        if cache is not None and self.cache_key in cache:
+            return cache[self.cache_key]
+
+        client = self.manager.get_client('azure.mgmt.monitor.MonitorManagementClient')
+        settings_by_target = {}
+        for setting in client.autoscale_settings.list_by_subscription():
+            serialized = setting.serialize(True)
+            target_uri = (serialized.get('properties') or {}).get('targetResourceUri')
+            if target_uri:
+                key = target_uri.rstrip('/').lower()
+                settings_by_target.setdefault(key, []).append(serialized)
+
+        if cache is not None:
+            cache[self.cache_key] = settings_by_target
+        return settings_by_target
+
+    def get_item_values(self, resource):
+        resource_id = (resource.get('id') or '').rstrip('/').lower()
+        if not resource_id:
+            return []
+        return [dict(s) for s in self._settings_by_target.get(resource_id, ())]
+
+
 @AppServicePlan.action_registry.register('resize-plan')
 class ResizePlan(AzureBaseAction):
     """Resize App Service Plans
