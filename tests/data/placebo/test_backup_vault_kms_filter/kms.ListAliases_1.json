@@ -5,23 +5,30 @@
             {
                 "AliasName": "alias/aws/backup",
                 "AliasArn": "arn:aws:kms:us-east-1:644160558196:alias/aws/backup",
-                "TargetKeyId": "8d56db16-21c6-412f-b949-7a012e11ee6e"
+                "TargetKeyId": "944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+                "CreationDate": {
+                    "__class__": "datetime",
+                    "year": 2025,
+                    "month": 11,
+                    "day": 6,
+                    "hour": 10,
+                    "minute": 33,
+                    "second": 5,
+                    "microsecond": 349000
+                },
+                "LastUpdatedDate": {
+                    "__class__": "datetime",
+                    "year": 2025,
+                    "month": 11,
+                    "day": 6,
+                    "hour": 10,
+                    "minute": 33,
+                    "second": 5,
+                    "microsecond": 349000
+                }
             }
         ],
         "Truncated": false,
-        "ResponseMetadata": {
-            "RequestId": "b0be54a5-407e-4e51-9f4b-ce952070221d",
-            "HTTPStatusCode": 200,
-            "HTTPHeaders": {
-                "x-amzn-requestid": "b0be54a5-407e-4e51-9f4b-ce952070221d",
-                "cache-control": "no-cache, no-store, must-revalidate, private",
-                "expires": "0",
-                "pragma": "no-cache",
-                "date": "Tue, 3 Mar 2020 22:43:29 GMT",
-                "content-type": "application/x-amz-json-1.1",
-                "content-length": "197"
-            },
-            "RetryAttempts": 0
-        }
+        "ResponseMetadata": {}
     }
 }
