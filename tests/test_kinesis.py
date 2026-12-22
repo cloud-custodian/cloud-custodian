@@ -116,6 +116,31 @@ class Kinesis(BaseTest):
         self.assertEqual(len(resources), 1)
         self.assertEqual(resources[0]["DeliveryStreamStatus"], "ACTIVE")
 
+    def test_firehose_get_arns_prefers_resource_arn(self):
+        p = self.load_policy(
+            {"name": "firehose-arns", "resource": "firehose"},
+            config={"account_id": "", "region": "eu-west-1"},
+        )
+        manager = p.resource_manager
+        arn = "arn:aws:firehose:eu-west-1:123456789012:deliverystream/StreamExample"
+        self.assertEqual(
+            manager.get_arns(
+                [
+                    {
+                        "DeliveryStreamName": "StreamExample",
+                        "DeliveryStreamARN": arn,
+                    },
+                    {
+                        "DeliveryStreamName": "FallbackStream",
+                    },
+                ]
+            ),
+            [
+                arn,
+                "arn:aws:firehose:eu-west-1::deliverystream/FallbackStream",
+            ],
+        )
+
     def test_firehose_delete(self):
         factory = self.replay_flight_data("test_kinesis_hose_delete")
         p = self.load_policy(
