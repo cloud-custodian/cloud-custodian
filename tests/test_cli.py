@@ -8,6 +8,7 @@ import argparse
 
 from argparse import ArgumentTypeError
 from datetime import datetime, timedelta
+from unittest.mock import Mock
 
 from c7n import cli, version, commands
 from c7n.resolver import ValuesFrom
@@ -378,6 +379,27 @@ class SchemaTest(CliTest):
 
 
 class ReportTest(CliTest):
+
+    def test_report_rejects_unsupported_sources_before_provider_initialization(self):
+        yaml_file = self.write_policy_file(
+            {"policies": [{"name": "example", "resource": "ec2"}]}
+        )
+        initialize = Mock(side_effect=AssertionError("Initialized provider for report"))
+        self.patch(aws.AWS, "initialize", initialize)
+        for scheme, backend in [
+            ("azure", "Azure Blob Storage"),
+            ("gs", "Google Cloud Storage"),
+        ]:
+            with self.subTest(scheme=scheme):
+                source = f"{scheme}://example/private-prefix"
+                output, error = self.run_and_expect_failure(
+                    ["custodian", "report", "-s", source, yaml_file], 1
+                )
+                self.assertEqual(output, "")
+                self.assertIn(backend, error)
+                self.assertIn("local directory or an S3 URL", error)
+                self.assertNotIn("private-prefix", error)
+                initialize.assert_not_called()
 
     def test_report(self):
         policy_name = "ec2-running-instances"

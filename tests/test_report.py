@@ -1,5 +1,13 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+from datetime import datetime
+from io import StringIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from c7n.exceptions import InvalidOutputConfig
+from c7n.reports import csvout, report
 from c7n.reports.csvout import (
     Formatter,
     sanitize_csv_rows,
@@ -7,6 +15,71 @@ from c7n.reports.csvout import (
     strip_output_path,
 )
 from .common import BaseTest, load_data
+
+
+class TestReportSources(BaseTest):
+
+    def setUp(self):
+        self.options = SimpleNamespace(
+            field=[], no_default_fields=False, all_findings=False, format="csv"
+        )
+        self.start_date = datetime(2026, 1, 1)
+
+    def test_unsupported_sources_are_rejected_before_context_initialization(self):
+        for scheme, backend in [
+            ("azure", "Azure Blob Storage"),
+            ("gs", "Google Cloud Storage"),
+        ]:
+            with self.subTest(scheme=scheme):
+                local = self.load_policy({"name": "local", "resource": "ec2"})
+                remote = self.load_policy(
+                    {"name": "remote", "resource": "ec2"},
+                    output_dir=f"{scheme}://example/private-prefix",
+                )
+                initialize = Mock(side_effect=AssertionError("Initialized report context"))
+                self.patch(local.ctx, "initialize", initialize)
+                self.patch(remote.ctx, "initialize", initialize)
+                output, raw = StringIO(), StringIO()
+                with self.assertRaisesRegex(InvalidOutputConfig, backend) as error:
+                    report([local, remote], self.start_date, self.options, output, raw)
+                initialize.assert_not_called()
+                self.assertNotIn("private-prefix", str(error.exception))
+                self.assertEqual(output.getvalue(), "")
+                self.assertEqual(raw.getvalue(), "")
+
+    def test_local_sources(self):
+        policy = self.load_policy({"name": "example", "resource": "ec2"})
+        self.patch(policy.ctx, "initialize", Mock())
+        root = Path(self.get_temp_dir())
+        for name in ("azure-reports", "gs-reports"):
+            with self.subTest(name=name):
+                directory = root / name
+                directory.mkdir()
+                (directory / "resources.json").write_text('[{"InstanceId": "i-example"}]')
+                policy.options.output_dir = name
+                policy.ctx.output = SimpleNamespace(type="file", root_dir=directory)
+                output = StringIO()
+                report([policy], self.start_date, self.options, output)
+                self.assertIn("i-example", output.getvalue())
+
+    def test_s3_source(self):
+        policy = self.load_policy(
+            {"name": "example", "resource": "ec2"}, output_dir="s3://bucket/logs"
+        )
+        self.patch(policy.ctx, "initialize", Mock())
+        policy.ctx.output = SimpleNamespace(
+            type="s3", config={"netloc": "bucket", "path": "logs/example/2026/01/01/00"}
+        )
+        reader = Mock(return_value=[{
+            "InstanceId": "i-example", "CustodianDate": self.start_date
+        }])
+        self.patch(csvout, "record_set", reader)
+        output = StringIO()
+        report([policy], self.start_date, self.options, output)
+        reader.assert_called_once_with(
+            policy.session_factory, "bucket", "logs/example", self.start_date
+        )
+        self.assertIn("i-example", output.getvalue())
 
 
 class TestEC2Report(BaseTest):
