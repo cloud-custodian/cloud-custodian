@@ -365,9 +365,15 @@ def report_account(account, region, policies_config, output_path, cache_path, de
         account_id=account['account_id'], metrics_enabled=False,
         cache=cache_path, log_group=None, profile=None, external_id=None)
 
+    env_vars = {}
+
     if account.get('role'):
-        config['assume_role'] = account['role']
-        config['external_id'] = account.get('external_id')
+        if isinstance(account['role'], str):
+            config['assume_role'] = account['role']
+            config['external_id'] = account.get('external_id')
+        elif output_path.startswith('s3://'):
+            env_vars.update(
+                _get_env_creds(account, get_session(account, 'custodian', region), region))
     elif account.get('profile'):
         config['profile'] = account['profile']
 
@@ -384,13 +390,15 @@ def report_account(account, region, policies_config, output_path, cache_path, de
             delta = timedelta(days=1)
             begin_date = datetime.now() - delta
 
-            # read with the credentials that wrote the output, not the account's role
-            policy_records = record_set(
-                partial(p.session_factory, assume=False),
-                p.ctx.output.config['netloc'],
-                strip_output_path(p.ctx.output.config['path'], p.name),
-                begin_date
-            )
+            # read with the credentials that run_account writes the output with, a
+            # single role is not assumed, the last role of a list is in env_vars
+            with environ(**env_vars):
+                policy_records = record_set(
+                    partial(p.session_factory, assume=False),
+                    p.ctx.output.config['netloc'],
+                    strip_output_path(p.ctx.output.config['path'], p.name),
+                    begin_date
+                )
         else:
             policy_records = fs_record_set(p.ctx.log_dir, p.name)
 
