@@ -14,6 +14,7 @@ import sys
 import shlex
 import re
 import copy
+from functools import partial
 
 import multiprocessing
 from concurrent.futures import (
@@ -45,7 +46,7 @@ from c7n.resources import load_available, load_resources
 from c7n.schema import StructureParser
 from c7n.utils import (
     CONN_CACHE, dumps, filter_empty, format_string_values, get_partition, get_partition_region,
-    get_policy_provider, join_output_path)
+    get_policy_provider, join_output_path, reset_session_cache)
 
 from c7n_org.utils import environ, account_tags
 from c7n_org import orgaccounts
@@ -352,6 +353,8 @@ def filter_policies(policies_config, tags, policies, resource, not_policies=None
 
 
 def report_account(account, region, policies_config, output_path, cache_path, debug):
+    # workers are reused across accounts, the session cache is only keyed by region
+    reset_session_cache()
     output_path = os.path.join(output_path, account['name'], region)
     cache_path = os.path.join(cache_path, "%s-%s.cache" % (account['name'], region))
 
@@ -381,8 +384,9 @@ def report_account(account, region, policies_config, output_path, cache_path, de
             delta = timedelta(days=1)
             begin_date = datetime.now() - delta
 
+            # read with the credentials that wrote the output, not the account's role
             policy_records = record_set(
-                p.session_factory,
+                partial(p.session_factory, assume=False),
                 p.ctx.output.config['netloc'],
                 strip_output_path(p.ctx.output.config['path'], p.name),
                 begin_date

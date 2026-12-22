@@ -319,6 +319,10 @@ across accounts via the `c7n-org report` subcommand. By default,
 account_id is not exposed to the output, but you may append it by
 using `--field AccountID=account_id` in the cli.
 
+If the output directory is an s3 bucket, reports are read with the
+credentials that run c7n-org, the same ones that write the output, and not
+with the role of each account. They need `s3:ListBucket` and `s3:GetObject`.
+
 ## Additional Azure Instructions
 
 If you're using an Azure Service Principal for executing c7n-org

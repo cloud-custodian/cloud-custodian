@@ -8,8 +8,9 @@ import botocore.session
 import pytest
 import yaml
 
+from c7n import credentials
 from c7n.testing import TestUtils
-from c7n.utils import get_partition
+from c7n.utils import get_partition, local_session
 from click.testing import CliRunner
 
 from c7n_org import cli as org
@@ -185,6 +186,34 @@ class OrgTest(TestUtils):
         self.assertEqual(
             log_output.getvalue().strip(),
             "Policy resource counts Counter({'compute': 96, 'serverless': 48})")
+
+    def test_report_account_s3_credentials(self):
+        # reports read from s3 with the credentials that wrote the output,
+        # not with the role of the target account.
+        policies = {'policies': [{'name': 'compute', 'resource': 'aws.ec2'}]}
+        sessions = []
+
+        def record_set(session_factory, bucket, key_prefix, start_date):
+            sessions.append(local_session(session_factory))
+            return [{'InstanceId': 'i-123'}]
+
+        self.patch(org, 'record_set', record_set)
+        assumed_session = mock.MagicMock()
+        self.patch(credentials, 'assumed_session', assumed_session)
+        self.patch(credentials, 'Session', lambda **kw: mock.MagicMock(**kw))
+
+        for account in (
+            {'name': 'dev', 'account_id': '112233445566',
+             'role': 'arn:aws:iam::112233445566:role/foobar'},
+            {'name': 'qa', 'account_id': '002244668899', 'profile': 'qa'},
+            {'name': 'prod', 'account_id': '998877665544', 'profile': 'prod'},
+        ):
+            records = org.report_account(
+                account, 'us-east-1', policies, 's3://central/logs', self.get_temp_dir(), False)
+            self.assertEqual([r['account'] for r in records], [account['name']])
+
+        assumed_session.assert_not_called()
+        self.assertEqual([s.profile_name for s in sessions], [None, 'qa', 'prod'])
 
     def test_filter_policies(self):
         d = {'policies': [
