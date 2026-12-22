@@ -42,6 +42,44 @@ def test_s3_access_point(test, s3_access_point):
         )
 
 
+@pytest.mark.parametrize('resource,list_method,result_key,id_key', [
+    ('aws.s3-access-point', 'list_access_points', 'AccessPointList', 'Name'),
+    ('aws.s3-access-point-multi', 'list_multi_region_access_points', 'AccessPoints', 'Name'),
+    (
+        'aws.s3-directory-access-point',
+        'list_access_points_for_directory_buckets',
+        'AccessPointList',
+        'Name',
+    ),
+    (
+        'aws.s3-storage-lens',
+        'list_storage_lens_configurations',
+        'StorageLensConfigurationList',
+        'Id',
+    ),
+])
+def test_s3_control_get_resources(test, resource, list_method, result_key, id_key):
+    p = test.load_policy(
+        {'name': 'ap', 'resource': resource},
+        config={'account_id': ACCOUNT_ID},
+    )
+    manager = p.resource_manager
+    client = mock.Mock()
+    client.can_paginate.return_value = False
+    listed_resources = [{id_key: 'alpha'}, {id_key: 'beta'}, {id_key: 'gamma'}]
+    list_resources = getattr(client, list_method)
+    list_resources.return_value = {result_key: listed_resources}
+    test.patch(manager, 'get_client', lambda: client)
+
+    assert manager.resources(augment=False) == listed_resources
+    assert manager.get_resources(['gamma', 'missing', 'alpha'], augment=False) == [
+        {id_key: 'alpha'}, {id_key: 'gamma'}
+    ]
+    assert list_resources.call_args_list == [
+        mock.call(AccountId=ACCOUNT_ID), mock.call(AccountId=ACCOUNT_ID)
+    ]
+
+
 def test_s3_directory_access_point_filter(test):
     access_point_name = 'c7n-test-cross-account-ap--use1-az4--xa-s3'
     session_factory = test.replay_flight_data(
