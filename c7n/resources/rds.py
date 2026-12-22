@@ -1540,7 +1540,10 @@ class RegionCopySnapshot(BaseAction):
                 # resource tags to preserve the common case.
                 rtags = tags and list(tags) or None
                 if tags and self.data.get('copy_tags', True):
-                    rtags.extend(r['Tags'])
+                    rtags.extend(
+                        tag for tag in r['Tags']
+                        if not tag['Key'].startswith(('aws:', 'rds:'))
+                    )
                 self.process_resource(target_client, target_key, rtags, r)
 
 
