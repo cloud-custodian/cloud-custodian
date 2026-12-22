@@ -370,10 +370,8 @@ field it is compared to.
 
 .. note::
 
-   ``{now}`` is not expanded during serverless execution. The tag and notify
-   actions resolve it themselves when they run, so a tag value still gets the
-   time of the run. Anywhere else, such as the filter above, it reaches the
-   policy unresolved, so use it in pull mode policies.
+   In serverless execution modes, ``{now}`` is deferred at provisioning time
+   and expanded at runtime on each invocation.
 
 .. _policy_resource_limits:
 
