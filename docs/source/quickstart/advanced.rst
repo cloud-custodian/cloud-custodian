@@ -183,10 +183,141 @@ service or automation identity matching a complex regular expression.
 
 
 
+.. _policy_variables:
+
+Policy variables
+----------------
+
+Policy values can use variables in braces, such as
+``"{account_id}-logs"``, written in Python's format string syntax. Custodian
+fills them in when it loads the policy.
+
+Custodian supplies these standard variables:
+
+==============   ==============================================================
+Variable         Value
+==============   ==============================================================
+account_id       The account id (subscription, project) the policy runs in.
+region           The region the policy runs in.
+partition        The AWS partition, such as ``aws`` or ``aws-cn``.
+now              The time of the run. See :ref:`policy_date_variables`.
+==============   ==============================================================
+
+You can supply your own variables too:
+
+* ``custodian run`` takes ``--vars-file``, a YAML or JSON file that maps
+  variable names to values.
+* c7n-org takes a ``vars`` mapping on each account in its config file, and a
+  top-level ``vars`` mapping for every account.
+* c7n-left also supplies the CI environment as ``{env[NAME]}``.
+
+.. code-block:: yaml
+
+  # vars.yml
+  charge_code: xyz
+
+.. code-block:: yaml
+
+  policies:
+
+    - name: ec2-check-cost-center
+      resource: aws.ec2
+      filters:
+        - "tag:CostCenter": "{charge_code}"
+
+A standard variable always wins over one you supply with the same name.
+
+Quote a value that is only a variable, such as ``"{charge_code}"``. Unquoted,
+YAML reads it as a mapping. Do not put spaces inside the braces:
+``{ charge_code }`` is not a variable.
+
+If a variable that a string uses is missing, Custodian leaves the whole
+string as written. In ``"{account_id}-{charge_code}"`` with no
+``charge_code``, Custodian does not fill in ``{account_id}`` either. Give the
+variable a default to avoid this.
+
+Some filters and actions fill in their own variables when they run, such as
+``{op}`` and ``{action_date}`` in ``mark-for-op``, or ``{queue_arn}`` in an SQS
+``has-statement`` filter. Custodian leaves these strings for the filter or
+action to fill in.
+
+Two other things look similar but are separate:
+
+* The top-level ``vars:`` key in a policy file holds YAML anchors for reuse
+  across policies. It does not define variables.
+* The ``--output-dir`` and ``--log-group`` options take their own variables,
+  such as ``{uuid}``. See :ref:`usage`.
+
+.. _policy_variable_defaults:
+
+Default values
+~~~~~~~~~~~~~~
+
+For a simple case, put the default inline after a ``|``:
+
+.. code-block:: yaml
+
+  policies:
+
+    - name: untagged-cost-center
+      resource: aws.ec2
+      filters:
+        - "tag:CostCenter": "{charge_code|unknown}"
+
+An inline default is plain text, and its value is always a string. Write it
+with no spaces around the ``|``. The text cannot hold ``{``, ``}``, ``:`` or
+``!``, so it cannot refer to another variable or hold an ARN or URL. An inline
+default also cannot take a format spec. Custodian rejects a policy that breaks
+these rules when it validates or loads the policy. Use ``var-defaults`` for
+any other default.
+
+The name before the ``|`` can look up a key, index or attribute. The default
+applies when any part is missing. For example, in c7n-left
+``{env[REPO]|local}`` gives ``local`` when ``REPO`` is not set.
+
+For other cases, declare the defaults on the policy with ``var-defaults``:
+
+.. code-block:: yaml
+
+  policies:
+
+    - name: old-instances-in-unknown-environments
+      resource: aws.ec2
+      var-defaults:
+        environments: [dev, prod]
+        max_age: 30
+        # a default can use the standard variables
+        role: "arn:aws:iam::{account_id}:role/Default"
+      filters:
+        - type: value
+          key: "tag:Environment"
+          op: not-in
+          value: "{environments}"
+        - type: value
+          key: LaunchTime
+          value_type: age
+          op: greater-than
+          value: "{max_age}"
+
+Each default keeps its YAML type when the value is the variable alone, so
+``"{environments}"`` becomes a list and ``"{max_age}"`` becomes a number.
+The schema check runs before Custodian fills in variables, so use a typed default
+only where the schema also accepts a string.
+
+A default can refer to the standard variables and to the variables you supply,
+but not to another default. A variable you supply always wins over its
+default, and so does a standard variable.
+
+.. note::
+
+   Defaults apply when the policy loads. Do not give a default to a variable
+   that a filter or action fills in when it runs, such as ``{queue_arn}``.
+   The default would replace the value that the filter or action supplies.
+
 .. _policy_date_variables:
 
 Dates in policies
------------------
+~~~~~~~~~~~~~~~~~
 
 The ``{now}`` variable interpolates the time of the run into policy values. It
 takes an optional offset, an optional strftime, or both, in that order.

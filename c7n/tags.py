@@ -22,7 +22,8 @@ from botocore.exceptions import ClientError
 
 from c7n.manager import resources as aws_resources
 from c7n.actions import BaseAction as Action, AutoTagUser
-from c7n.exceptions import PolicyValidationError, PolicyExecutionError
+from c7n.exceptions import (
+    PolicyValidationError, PolicyExecutionError, ResourceGroupTagError)
 from c7n.resources import load_resources
 from c7n.filters import Filter, OPERATORS
 from c7n.filters.offhours import Time
@@ -42,6 +43,17 @@ QUOTED_RESOURCE_IDS = re.compile(r"['\"]([^'\"]+)['\"]")
 # error code - query protocol services use <ResourceType>NotFound(Fault),
 # json protocol services use (Resource)NotFoundException.
 RESOURCE_GONE_ERROR = re.compile(r'NotFound(Fault|Exception)?$')
+
+# The Resource Groups Tagging API passes through the throttle error code of
+# the underlying service, and the code varies by service. For example, EC2
+# uses RequestLimitExceeded and CloudWatch uses Throttling. The list leaves
+# out LimitExceededException, because some services use it for tag quotas.
+THROTTLE_ERROR_CODES = frozenset((
+    'ThrottlingException',
+    'Throttling',
+    'RequestLimitExceeded',
+    'TooManyRequestsException',
+))
 
 
 def is_resource_gone(error_code):
@@ -266,6 +278,7 @@ def _common_tag_processer(executor_factory, batch_size, concurrency, client,
                           log):
 
     error = None
+    tag_errors = []
     with executor_factory(max_workers=concurrency) as w:
         futures = []
         for resource_set in utils.chunks(resources, size=batch_size):
@@ -274,12 +287,19 @@ def _common_tag_processer(executor_factory, batch_size, concurrency, client,
 
         for f in as_completed(futures):
             if f.exception():
-                error = f.exception()
+                if isinstance(f.exception(), ResourceGroupTagError):
+                    tag_errors.append(f.exception())
+                else:
+                    error = f.exception()
                 log.error(
                     "Exception with tags: %s  %s", tags, f.exception())
 
+    # An unexpected error takes precedence. Otherwise, raise the tagging API
+    # failures from all batches together.
     if error:
         raise error
+    if tag_errors:
+        raise ResourceGroupTagError.merge(tag_errors)
 
 
 class TagTrim(Action):
@@ -1047,11 +1067,18 @@ class UniversalTag(Tag):
                 self.process_resource_set, self.id_key, resources, tags, self.log)
             return
 
+        # Tag every group, then raise the failures from all groups together.
+        tag_errors = []
         for resource_set, resolved in self.resolve_and_group(resources, spec_map):
-            _common_tag_processer(
-                self.executor_factory, batch_size, self.concurrency, client,
-                self.process_resource_set, self.id_key, resource_set, resolved,
-                self.log)
+            try:
+                _common_tag_processer(
+                    self.executor_factory, batch_size, self.concurrency, client,
+                    self.process_resource_set, self.id_key, resource_set, resolved,
+                    self.log)
+            except ResourceGroupTagError as e:
+                tag_errors.append(e)
+        if tag_errors:
+            raise ResourceGroupTagError.merge(tag_errors)
 
     def process_resource_set(self, client, resource_set, tags):
         arns = self.manager.get_arns(resource_set)
@@ -1441,50 +1468,51 @@ aws_resources.subscribe(CopyRelatedResourceTag.register_resources)
 
 
 def universal_retry(method, ResourceARNList, **kw):
-    """Retry support for resourcegroup tagging apis.
+    """Retry support for the Resource Groups Tagging API.
 
-    The resource group tagging api typically returns a 200 status code
-    with embedded resource specific errors. To enable resource specific
-    retry on throttles, we extract those, perform backoff w/ jitter and
-    continue. Other errors are immediately raised.
+    The tagging API usually returns a 200 status code, with an error for
+    each failed resource inside the response. This function retries only
+    the throttled resources, with backoff and jitter. It skips resources
+    that are already gone. It collects all other failures across attempts.
+    When no throttled resources remain, or after the last attempt, it
+    raises one ResourceGroupTagError for those failures and for any
+    resources that are still throttled.
 
-    We do not aggregate unified resource responses across retries, only the
-    last successful response is returned for a subset of the resources if
-    a retry is performed.
+    The function does not combine responses across retries. If it retries,
+    it returns only the last response, which covers a subset of the
+    resources.
     """
     max_attempts = 6
+    errors = {}
+    delays = utils.backoff_delays(1.5, 2 ** 8, jitter=True)
 
-    for idx, delay in enumerate(
-            utils.backoff_delays(1.5, 2 ** 8, jitter=True)):
+    for attempt in range(1, max_attempts + 1):
         response = method(ResourceARNList=ResourceARNList, **kw)
-        failures = response.get('FailedResourcesMap', {})
-        if not failures:
-            return response
+        throttles = {}
 
-        errors = {}
-        throttles = set()
-
-        for f_arn in failures:
-            error_code = failures[f_arn]['ErrorCode']
-            if error_code == 'ThrottlingException':
-                throttles.add(f_arn)
+        for f_arn, failure in response.get('FailedResourcesMap', {}).items():
+            error_code = failure['ErrorCode']
+            if error_code in THROTTLE_ERROR_CODES:
+                throttles[f_arn] = failure
             elif is_resource_gone(error_code):
                 continue
             else:
-                errors[f_arn] = error_code
-
-        if errors:
-            raise Exception("Resource Tag Errors %s" % (errors))
+                errors[f_arn] = failure
 
         if not throttles:
-            # everything else was skipped, the api rejects an empty arn list
-            return response
+            # Nothing remains to retry, and the API rejects an empty ARN list.
+            break
+        if attempt == max_attempts:
+            errors.update(throttles)
+            break
 
-        if idx == max_attempts - 1:
-            raise Exception("Resource Tag Throttled %s" % (", ".join(throttles)))
-
-        time.sleep(delay)
+        time.sleep(next(delays))
         ResourceARNList = list(throttles)
+
+    if errors:
+        raise ResourceGroupTagError(
+            getattr(method, '__name__', repr(method)), errors)
+    return response
 
 
 def coalesce_copy_user_tags(resource, copy_tags, user_tags):

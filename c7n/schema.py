@@ -321,6 +321,9 @@ def get_default_definitions(resource_defs):
                 'description': {'type': 'string'},
                 'tags': {'type': 'array', 'items': {'type': 'string'}},
                 'metadata': {'type': 'object'},
+                'var-defaults': {
+                    'type': 'object',
+                    'propertyNames': {'pattern': '^[A-Za-z_][A-Za-z0-9_]*$'}},
                 'mode': {'$ref': '#/definitions/policy-mode'},
                 'source': {'enum': list(sources.keys())},
                 'actions': {

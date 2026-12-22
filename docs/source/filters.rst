@@ -467,7 +467,7 @@ Example 1: AWS ECS Task Definitions
 
 AWS ECS task definitions include a list of container definitions. This policy matches
 a task definition if any of its container images reference an image from outside a given
-account and region:
+account and region. ``{account_id}`` is a :ref:`policy variable <policy_variables>`:
 
   .. code-block:: yaml
 
@@ -482,7 +482,7 @@ account and region:
               - not:
                 - type: value
                   key: image
-                  value: "${account_id}.dkr.ecr.us-east-2.amazonaws.com.*"
+                  value: "{account_id}.dkr.ecr.us-east-2.amazonaws.com.*"
                   op: regex
 
 That check is not possible with the ``value`` filter alone, because the ``regex``
