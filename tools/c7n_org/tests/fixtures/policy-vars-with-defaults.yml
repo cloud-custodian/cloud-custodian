@@ -1,0 +1,12 @@
+policies:
+  - name: vars-with-defaults
+    resource: ec2
+    var-defaults:
+      cost_center: unassigned
+      owner_role: "arn:aws:iam::{account_id}:role/Owner"
+    filters:
+      - tag:CostCenter: "{cost_center}"
+    actions:
+      - type: tag
+        key: Environment
+        value: "{environment|unknown}"

@@ -1,0 +1,12 @@
+{
+    "status_code": 200,
+    "data": {
+        "EffectivePolicy": {
+            "PolicyContent": "{\"tags\": {\"Owner\": {\"tag_key\": {\"@@assign\": \"Owner\"}}, \"Env\": {\"tag_key\": {\"@@assign\": \"Env\"}}}}",
+            "LastUpdatedTimestamp": "2026-12-01T00:00:00Z",
+            "TargetId": "644160558196",
+            "PolicyType": "TAG_POLICY"
+        },
+        "ResponseMetadata": {}
+    }
+}

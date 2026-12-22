@@ -868,6 +868,26 @@ accounts:
         # Should fail - policy references variables that staging-account doesn't have
         self.assertEqual(result.exit_code, 1)
 
+    def test_validate_per_account_mode_variable_defaults(self):
+        """Test that a variable with a default is not reported as missing."""
+        run_dir = self.get_temp_dir()
+        fixtures_dir = os.path.join(os.path.dirname(__file__), 'fixtures')
+
+        with open(os.path.join(run_dir, 'accounts.yml'), 'w') as fh:
+            with open(os.path.join(fixtures_dir, 'accounts-with-vars.yml')) as src:
+                fh.write(src.read())
+
+        runner = CliRunner()
+        result = runner.invoke(
+            org.cli,
+            ['validate', '-c', os.path.join(run_dir, 'accounts.yml'),
+             '-u', os.path.join(fixtures_dir, 'policy-vars-with-defaults.yml'),
+             '--per-account',
+             '--accounts', 'staging-account'],  # This account has no vars defined
+            catch_exceptions=False)
+
+        self.assertEqual(result.exit_code, 0)
+
     def test_validate_per_account_mode_account_specific_failure(self):
         """Test that failures are properly attributed to specific accounts."""
         run_dir = self.get_temp_dir()
