@@ -21,7 +21,7 @@ from botocore.exceptions import ClientError
 
 from c7n import deprecated
 from c7n.actions import BaseAction
-from c7n.exceptions import PolicyValidationError
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.filters import ValueFilter, Filter
 from c7n.filters.multiattr import MultiAttrFilter
 from c7n.filters.iamaccess import CrossAccountAccessFilter
@@ -3416,11 +3416,22 @@ class UserGroupDelete(BaseAction):
 
     def process(self, resources):
         client = local_session(self.manager.session_factory).client('iam')
+        failed = []
         for r in resources:
-            self.process_group(client, r)
+            try:
+                self.process_group(client, r)
+            except client.exceptions.DeleteConflictException as e:
+                # The conflict may be members, attached policies or inline
+                # policies; IAM's message says which.
+                self.log.warning(
+                    "Group:%s cannot be deleted: %s",
+                    r['Arn'], e.response['Error']['Message'])
+                failed.append(r['GroupName'])
+        if failed:
+            raise PolicyExecutionError(
+                "delete failed for groups: %s" % ', '.join(failed))
 
     def process_group(self, client, r):
-        error = None
         force = self.data.get('force', False)
         if force:
             users = client.get_group(GroupName=r['GroupName']).get('Users', [])
@@ -3430,17 +3441,9 @@ class UserGroupDelete(BaseAction):
 
         try:
             client.delete_group(GroupName=r['GroupName'])
-        except client.exceptions.DeleteConflictException as e:
-            self.log.warning(
-                ("Group:%s cannot be deleted, "
-                 "set force to remove all users from group")
-                % r['Arn'])
-            error = e
         except (client.exceptions.NoSuchEntityException,
                 client.exceptions.UnmodifiableEntityException):
             pass
-        if error:
-            raise error
 
 
 class SamlProviderDescribe(DescribeSource):

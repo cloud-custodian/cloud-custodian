@@ -17,7 +17,7 @@ from dateutil import parser
 
 import botocore.session
 from botocore.stub import Stubber
-from c7n.exceptions import PolicyValidationError
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.executor import MainThreadExecutor
 from c7n import tags as c7n_tags
 from c7n.filters.iamaccess import CrossAccountAccessFilter, PolicyChecker
@@ -50,6 +50,7 @@ from c7n.resources.iam import (
     UserRemoveTag,
     UserTag,
     UserServiceSpecificCredentials,
+    UserGroupDelete,
     PolicyDenyPermissions,
 )
 from c7n.resources import iam as iam_module
@@ -1993,10 +1994,8 @@ def test_iam_group_delete(test, iam_user_group):
         time.sleep(3)
 
     p = test.load_policy(pdata, session_factory=session_factory)
-    with pytest.raises(ClientError) as ecm:
+    with pytest.raises(PolicyExecutionError, match='sandbox_developers'):
         p.push(event)
-    assert ecm.value.response[
-        'Error']['Code'] == 'DeleteConflict'
 
     pdata['actions'] = [{'type': 'delete', 'force': True}]
 
@@ -2006,6 +2005,38 @@ def test_iam_group_delete(test, iam_user_group):
 
     with pytest.raises(client.exceptions.NoSuchEntityException):
         client.get_group(GroupName=resources[0]['GroupName'])
+
+
+def test_iam_group_delete_continues_after_conflict(caplog):
+    client = botocore.session.get_session().create_client(
+        'iam',
+        region_name='us-east-1',
+        aws_access_key_id='access-key',
+        aws_secret_access_key='secret-key',
+    )
+    groups = [
+        {'GroupName': name, 'Arn': 'arn:aws:iam::123456789012:group/%s' % name}
+        for name in ('has-policy', 'empty-1', 'empty-2')
+    ]
+    stubber = Stubber(client)
+    stubber.add_client_error(
+        'delete_group',
+        service_error_code='DeleteConflict',
+        service_message='Cannot delete entity, must delete policies first.',
+        http_status_code=409,
+        expected_params={'GroupName': 'has-policy'},
+    )
+    stubber.add_response('delete_group', {}, {'GroupName': 'empty-1'})
+    stubber.add_response('delete_group', {}, {'GroupName': 'empty-2'})
+
+    action = UserGroupDelete({}, mock.Mock())
+    with stubber, mock.patch.object(iam_module, 'local_session') as session:
+        session.return_value.client.return_value = client
+        with pytest.raises(PolicyExecutionError, match='has-policy'):
+            action.process(groups)
+        stubber.assert_no_pending_responses()
+
+    assert 'must delete policies first' in caplog.text
 
 
 # The terraform fixture sets up resources, which happens before we
