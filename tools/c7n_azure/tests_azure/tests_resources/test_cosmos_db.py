@@ -3,7 +3,8 @@
 from ..azure_common import BaseTest, arm_template, cassette_name
 from c7n_azure.resources.cosmos_db import (CosmosDBChildResource, CosmosDBFirewallRulesFilter,
                                            CosmosFirewallBypassFilter,
-                                           PORTAL_IPS, AZURE_CLOUD_IPS, THROUGHPUT_MULTIPLIER)
+                                           PORTAL_IPS, LEGACY_PORTAL_IPS, AZURE_CLOUD_IPS,
+                                           THROUGHPUT_MULTIPLIER)
 from c7n_azure.session import Session
 from unittest.mock import patch, Mock
 from netaddr import IPSet
@@ -19,7 +20,12 @@ def get_ext_ip():
 
 
 def get_portal_ips():
-    # https://docs.microsoft.com/en-us/azure/cosmos-db/how-to-configure-firewall?WT.mc_id=Portal-Microsoft_Azure_DocumentDB#connections-from-the-azure-portal
+    # https://learn.microsoft.com/en-us/azure/cosmos-db/how-to-configure-firewall
+    return set('13.91.105.215,4.210.172.107,13.88.56.148,40.91.218.243'.split(','))
+
+
+def get_legacy_portal_ips():
+    # The recorded account still has the portal IPs from before the portal moved
     return set('104.42.195.92,40.76.54.131,52.176.6.30,52.169.50.45,52.187.184.26'.split(','))
 
 
@@ -317,6 +323,20 @@ class CosmosDBFirewallFilterTest(BaseTest):
         expected = IPSet(['10.0.0.0/16', '8.8.8.8'])
         self.assertEqual(expected, self._get_filter()._query_rules(resource))
 
+    def test_query_regular_plus_legacy_portal(self):
+        extra = ','.join(LEGACY_PORTAL_IPS)
+        resource = {'properties': {'ipRules': get_ip_rules(extra + ',10.0.0.0/16,8.8.8.8'),
+                                   'isVirtualNetworkFilterEnabled': False}}
+        expected = IPSet(['10.0.0.0/16', '8.8.8.8'])
+        self.assertEqual(expected, self._get_filter()._query_rules(resource))
+
+    def test_query_regular_plus_portal_and_legacy_portal(self):
+        extra = ','.join(PORTAL_IPS + LEGACY_PORTAL_IPS)
+        resource = {'properties': {'ipRules': get_ip_rules(extra + ',10.0.0.0/16,8.8.8.8'),
+                                   'isVirtualNetworkFilterEnabled': False}}
+        expected = IPSet(['10.0.0.0/16', '8.8.8.8'])
+        self.assertEqual(expected, self._get_filter()._query_rules(resource))
+
     def test_query_regular_plus_partial_cloud(self):
         extra = ','.join(PORTAL_IPS[1:])
         resource = {'properties': {'ipRules': get_ip_rules(extra + ',10.0.0.0/16,8.8.8.8'),
@@ -342,6 +362,11 @@ class CosmosDBFirewallBypassFilterTest(BaseTest):
         [get_ip_rules(','.join(PORTAL_IPS + ['10.0.0.8'])), False, ['Portal']],
         [get_ip_rules(','.join(AZURE_CLOUD_IPS + PORTAL_IPS + ['10.0.0.8'])), False,
          ['AzureCloud', 'Portal']],
+        [get_ip_rules(','.join(LEGACY_PORTAL_IPS)), False, ['Portal']],
+        [get_ip_rules(','.join(AZURE_CLOUD_IPS + LEGACY_PORTAL_IPS)), False,
+         ['AzureCloud', 'Portal']],
+        [get_ip_rules(','.join(PORTAL_IPS[1:] + ['10.0.0.8'])), False, []],
+        [get_ip_rules(','.join(LEGACY_PORTAL_IPS[1:] + ['10.0.0.8'])), False, []],
     ]
 
     @parameterized.expand(scenarios)
@@ -383,6 +408,7 @@ class CosmosDBFirewallActionTest(BaseTest):
 
         expected = set(['11.12.13.14', '21.22.23.24', get_ext_ip()])
         expected.update(get_portal_ips())
+        expected.update(get_legacy_portal_ips())
         actual = set([ip['ipAddressOrRange']
                       for ip in kwargs['create_update_parameters']['properties']['ipRules']])
 
@@ -532,6 +558,7 @@ class CosmosDBFirewallActionTest(BaseTest):
 
         expected = set(['11.12.13.14', '21.22.23.24', get_ext_ip()])
         expected.update(get_portal_ips())
+        expected.update(get_legacy_portal_ips())
         actual = set([ip['ipAddressOrRange']
                       for ip in kwargs['create_update_parameters']['properties']['ipRules']])
 
