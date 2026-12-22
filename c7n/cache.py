@@ -104,6 +104,21 @@ def resolve_path(path):
             os.path.expandvars(path)))
 
 
+def _is_sqlite_lock_error(error):
+    if not isinstance(error, sqlite3.OperationalError):
+        return False
+
+    code = getattr(error, "sqlite_errorcode", None)
+    if code is not None:
+        # The low byte is the primary result code, even for extended errors.
+        return (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+    # Python 3.10 does not expose SQLite result codes on exceptions.
+    return str(error).partition(":")[0] in (
+        "database is locked", "database table is locked", "database schema is locked"
+    )
+
+
 class SqlKvCache(Cache):
 
     create_table = """
@@ -170,7 +185,13 @@ class SqlKvCache(Cache):
         except (OverflowError, sqlite3.Error) as e:
             # A failed cache write should not fail the policy. Very large
             # resource lists can exceed sqlite's maximum blob size.
-            log.warning("Failed to save resources to the cache: %s", e)
+            message = "Failed to save resources to the cache: %s"
+            if _is_sqlite_lock_error(e):
+                message += (
+                    ". Use a separate --cache file for each process or use c7n-org "
+                    "for concurrent runs."
+                )
+            log.warning(message, e)
 
     def size(self):
         return os.path.exists(self.cache_path) and os.path.getsize(self.cache_path) or 0
