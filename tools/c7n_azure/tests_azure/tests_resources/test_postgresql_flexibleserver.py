@@ -69,6 +69,8 @@ class PostgreSQLFlexibleServerSetAuthConfigTest(BaseTest):
             return None
         (group, name, parameters), _ = client.servers.begin_update.call_args
         self.assertEqual((group, name), ('test_rg', 'pgtest'))
+        # Waits for the update to finish, so a failed update fails the action
+        client.servers.begin_update.return_value.result.assert_called_once_with()
         body = parameters.serialize()
         self.assertEqual(list(body), ['properties'])
         self.assertEqual(list(body['properties']), ['authConfig'])

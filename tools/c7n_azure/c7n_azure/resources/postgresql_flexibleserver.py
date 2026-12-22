@@ -131,7 +131,7 @@ class SetAuthConfigAction(AzureBaseAction):
                 name, group, reason)
             return 'No changes made.'
 
-        self.client.servers.begin_update(group, name, ServerForUpdate(auth_config=updated))
+        self.client.servers.begin_update(group, name, ServerForUpdate(auth_config=updated)).result()
         return 'Updated authentication settings.'
 
     def _get_lockout_reason(self, group, name, current, updated):
