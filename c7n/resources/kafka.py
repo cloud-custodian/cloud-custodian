@@ -46,6 +46,8 @@ class Kafka(QueryResourceManager):
         arn = id = 'ClusterArn'
         name = 'ClusterName'
         date = 'CreationTime'
+        dimension = 'Cluster Name'
+        metrics_namespace = 'AWS/Kafka'
         filter_name = 'ClusterNameFilter'
         filter_type = 'scalar'
         universal_taggable = object()
@@ -135,6 +137,32 @@ class KafkaBrokerMetrics(MetricsFilter):
             {'Name': 'Cluster Name', 'Value': resource.get('ClusterName', '')},
             {'Name': 'Broker ID', 'Value': str(int(resource.get('BrokerId', 0)))}
         ]
+
+
+@Kafka.filter_registry.register('metrics')
+class KafkaClusterMetrics(MetricsFilter):
+    """CloudWatch metrics filter for Amazon MSK clusters.
+
+    Find clusters that reported zero active controllers during the last full UTC day.
+
+    .. code-block:: yaml
+
+        policies:
+          - name: kafka-cluster-without-active-controller
+            resource: aws.kafka
+            filters:
+              - type: metrics
+                name: ActiveControllerCount
+                statistics: Minimum
+                days: 1
+                period: 86400
+                period-start: start-of-day
+                value: 1
+                op: less-than
+    """
+
+    def get_dimensions(self, resource):
+        return [{'Name': self.model.dimension, 'Value': resource['ClusterName']}]
 
 
 @Kafka.filter_registry.register('security-group')
