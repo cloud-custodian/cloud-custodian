@@ -52,6 +52,26 @@ class TestLabelAction(KubeTest):
 
 
 class TestKubeEventLabelAction(KubeTest):
+    def test_event_label_removal_reuses_policy_configuration(self):
+        policy = self.load_policy(
+            {
+                "name": "remove-pod-label",
+                "resource": "k8s.pod",
+                "mode": {
+                    "type": "k8s-admission",
+                    "on-match": "allow",
+                    "operations": ["CREATE"],
+                },
+                "actions": [{"type": "event-label", "labels": {"role": None}}],
+            },
+            session_factory=self.replay_flight_data(),
+        )
+        policy.push(self.get_event("create_pod_no_labels"))
+        resources = policy.push(self.get_event("create_pod"))
+        self.assertEqual(
+            resources[0]["c7n:patches"], [{"op": "remove", "path": "/metadata/labels/role"}]
+        )
+
     def test_event_label_no_labels(self):
         factory = self.replay_flight_data()
         event = self.get_event("create_pod_no_labels")

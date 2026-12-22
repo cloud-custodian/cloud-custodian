@@ -1,5 +1,6 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import base64
 import json
 import socket
 import tempfile
@@ -8,6 +9,7 @@ import time
 
 from contextlib import contextmanager
 
+import jsonpatch
 import requests
 
 from unittest.mock import patch, MagicMock
@@ -409,6 +411,93 @@ class TestServer(KubeTest):
                     "test-admission-pod-2:Error in executing policy: bar",
                 ],
             )
+
+    def test_server_stacks_label_mutations(self):
+        mode = {"type": "k8s-admission", "on-match": "allow", "operations": ["CREATE"]}
+        policies = {
+            "policies": [
+                {
+                    "name": "label-pod",
+                    "resource": "k8s.pod",
+                    "mode": mode,
+                    "actions": [
+                        {"type": "event-label", "labels": {"first": "one"}},
+                        {"type": "auto-label-user", "key": "example.com/owner"},
+                    ],
+                },
+                {
+                    "name": "label-submitted-unlabeled-pod",
+                    "resource": "k8s.pod",
+                    "mode": mode,
+                    "filters": [{"metadata.labels": "absent"}],
+                    "actions": [{"type": "event-label", "labels": {"last": "three"}}],
+                },
+            ]
+        }
+        event = self.get_event("create_pod_no_labels")
+        with self._server(policies) as (_, port):
+            response = requests.post(f"http://localhost:{port}", json=event).json()["response"]
+
+        self.assertTrue(response["allowed"])
+        self.assertEqual(response["patchType"], "JSONPatch")
+        operations = json.loads(base64.b64decode(response["patch"]))
+        self.assertEqual(
+            operations,
+            [
+                {"op": "add", "path": "/metadata/labels", "value": {"first": "one"}},
+                {
+                    "op": "add",
+                    "path": "/metadata/labels/example.com~1owner",
+                    "value": "kubernetes-admin",
+                },
+                {"op": "add", "path": "/metadata/labels/last", "value": "three"},
+            ],
+        )
+        updated = jsonpatch.apply_patch(event["request"]["object"], operations)
+        self.assertEqual(
+            updated["metadata"]["labels"],
+            {"first": "one", "example.com/owner": "kubernetes-admin", "last": "three"},
+        )
+
+    def test_server_discards_mutations_from_failed_policy(self):
+        mode = {"type": "k8s-admission", "on-match": "allow", "operations": ["CREATE"]}
+        policies = {
+            "policies": [
+                {
+                    "name": "failed-policy",
+                    "resource": "k8s.pod",
+                    "mode": mode,
+                    "actions": [
+                        {"type": "event-label", "labels": {"discard": "me"}},
+                        {"type": "auto-label-user"},
+                    ],
+                },
+                {
+                    "name": "successful-policy",
+                    "resource": "k8s.pod",
+                    "mode": mode,
+                    "actions": [{"type": "event-label", "labels": {"keep": "me"}}],
+                },
+            ]
+        }
+        event = self.get_event("create_pod_no_labels")
+        with (
+            self._server(policies) as (_, port),
+            patch(
+                "c7n_kube.actions.labels.AutoLabelUser.get_labels",
+                side_effect=RuntimeError("label action failed"),
+            ),
+        ):
+            response = requests.post(f"http://localhost:{port}", json=event).json()["response"]
+
+        self.assertTrue(response["allowed"])
+        self.assertEqual(
+            response["warnings"], ["failed-policy:Error in executing policy: label action failed"]
+        )
+        self.assertEqual(
+            json.loads(base64.b64decode(response["patch"])),
+            [{"op": "add", "path": "/metadata/labels", "value": {"keep": "me"}}],
+        )
 
     def test_server_bad_policy_execution_deny(self):
         policies = {
