@@ -1,12 +1,39 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 import time
+from unittest.mock import patch
 
 from .common import BaseTest, load_data
 from c7n.utils import jmespath_search
 
 
 class KafkaTest(BaseTest):
+
+    def test_kafka_cluster_metrics(self):
+        factory = self.replay_flight_data('test_kafka_cluster_cross_account_filter')
+        p = self.load_policy({
+            'name': 'kafka-cluster-metrics',
+            'resource': 'aws.kafka',
+            'filters': [
+                {'type': 'metrics',
+                 'name': 'ActiveControllerCount',
+                 'statistics': 'Minimum',
+                 'value': 1,
+                 'op': 'less-than'}]
+        }, session_factory=factory, validate=True)
+
+        with patch('c7n.filters.metrics.local_session') as metric_session:
+            client = metric_session.return_value.client.return_value
+            client.get_metric_statistics.return_value = {'Datapoints': [{'Minimum': 0}]}
+            resources = p.run()
+
+        self.assertEqual([r['ClusterName'] for r in resources], ['demo-cluster-1'])
+        client.get_metric_statistics.assert_called_once()
+        request = client.get_metric_statistics.call_args.kwargs
+        self.assertEqual(request['Namespace'], 'AWS/Kafka')
+        self.assertEqual(request['MetricName'], 'ActiveControllerCount')
+        self.assertEqual(request['Dimensions'], [
+            {'Name': 'Cluster Name', 'Value': 'demo-cluster-1'}])
 
     def test_tag_normalize(self):
         p = self.load_policy({'name': 'kafka', 'resource': 'aws.kafka'})
