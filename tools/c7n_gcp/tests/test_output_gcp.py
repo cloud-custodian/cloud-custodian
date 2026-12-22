@@ -3,7 +3,9 @@
 
 import datetime
 from dateutil.parser import parse as date_parse
+import os
 from unittest import mock
+import pytest
 import shutil
 import time
 
@@ -137,3 +139,31 @@ def test_output(bucket, client, request):
         assert output.key_prefix == 'policies/xyz/2020/06/10/13'
         output.upload_file('resources.json', f"{output.key_prefix}/resources.json")
         key.upload_from_filename.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    'provider, account_id, env, expected',
+    [
+        ('gcp', None, {'CLOUDSDK_CORE_PROJECT': 'default-project'}, 'default-project'),
+        ('gcp', '', {'CLOUDSDK_CORE_PROJECT': 'default-project'}, 'default-project'),
+        ('gcp', 'explicit-id', {'CLOUDSDK_CORE_PROJECT': 'default-project'}, 'explicit-id'),
+        ('gcp', None, {}, 'None'),
+        ('aws', None, {'CLOUDSDK_CORE_PROJECT': 'default-project'}, 'None'),
+    ],
+)
+@mock.patch('c7n_gcp.output.StorageClient')
+@mock.patch('c7n_gcp.output.Bucket')
+def test_output_account_id(bucket, client, request, provider, account_id, env, expected):
+    output_url = 'gs://cloud-custodian/policies/{policy_name}/{account_id}/'
+    options = Config.empty(output_dir=output_url, account_id=account_id)
+    original_options = dict(options)
+    session_factory = mock.Mock()
+    ctx = ExecutionContext(session_factory, Bag(name='xyz', provider_name=provider), options)
+
+    with mock.patch.dict(os.environ, env, clear=True):
+        output = GCPStorageOutput(ctx, parse_url_config(output_url))
+    request.addfinalizer(lambda: shutil.rmtree(output.root_dir))
+
+    assert output.key_prefix == f'policies/xyz/{expected}'
+    assert options == original_options
+    session_factory.assert_not_called()
