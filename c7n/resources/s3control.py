@@ -12,7 +12,7 @@ from c7n.tags import universal_augment
 from c7n.actions import BaseAction
 
 
-class S3ControlAccessPointDescribe(DescribeSource):
+class S3ControlDescribe(DescribeSource):
     def get_query_params(self, query_params):
         query_params = query_params or {}
         query_params['AccountId'] = self.manager.config.account_id
@@ -20,10 +20,11 @@ class S3ControlAccessPointDescribe(DescribeSource):
 
     def get_resources(self, ids, cache=True):
         ids = set(ids)
-        return [r for r in self.resources(self.get_query_params(None)) if r['Name'] in ids]
+        id_key = self.manager.get_model().id
+        return [r for r in self.resources(self.get_query_params(None)) if r[id_key] in ids]
 
 
-class AccessPointDescribe(S3ControlAccessPointDescribe):
+class AccessPointDescribe(S3ControlDescribe):
     def augment(self, resources):
         client = local_session(self.manager.session_factory).client('s3control')
         results = []
@@ -100,7 +101,7 @@ class MultiRegionAccessPoint(QueryResourceManager):
         config_type = cfn_type = 'AWS::S3::MultiRegionAccessPoint'
         permission_prefix = 's3'
 
-    source_mapping = {'describe': S3ControlAccessPointDescribe}
+    source_mapping = {'describe': S3ControlDescribe}
 
 
 @MultiRegionAccessPoint.filter_registry.register('cross-account')
@@ -123,12 +124,7 @@ class MultiRegionAccessPointCrossAccount(CrossAccountAccessFilter):
         return super().process(resources, event)
 
 
-class StorageLensDescribe(DescribeSource):
-    def get_query_params(self, query_params):
-        query_params = query_params or {}
-        query_params['AccountId'] = self.manager.config.account_id
-        return query_params
-
+class StorageLensDescribe(S3ControlDescribe):
     def augment(self, resources):
         client = local_session(self.manager.session_factory).client('s3control')
         results = []
@@ -198,7 +194,7 @@ class DirectoryAccessPoint(QueryResourceManager):
         arn_type = 'accesspoint'
         permission_prefix = 's3express'
 
-    source_mapping = {'describe': S3ControlAccessPointDescribe}
+    source_mapping = {'describe': S3ControlDescribe}
 
 
 @DirectoryAccessPoint.filter_registry.register('cross-account')

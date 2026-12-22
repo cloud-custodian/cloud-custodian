@@ -42,16 +42,23 @@ def test_s3_access_point(test, s3_access_point):
         )
 
 
-@pytest.mark.parametrize('resource,list_method,result_key', [
-    ('aws.s3-access-point', 'list_access_points', 'AccessPointList'),
-    ('aws.s3-access-point-multi', 'list_multi_region_access_points', 'AccessPoints'),
+@pytest.mark.parametrize('resource,list_method,result_key,id_key', [
+    ('aws.s3-access-point', 'list_access_points', 'AccessPointList', 'Name'),
+    ('aws.s3-access-point-multi', 'list_multi_region_access_points', 'AccessPoints', 'Name'),
     (
         'aws.s3-directory-access-point',
         'list_access_points_for_directory_buckets',
         'AccessPointList',
+        'Name',
+    ),
+    (
+        'aws.s3-storage-lens',
+        'list_storage_lens_configurations',
+        'StorageLensConfigurationList',
+        'Id',
     ),
 ])
-def test_s3_access_point_get_resources(test, resource, list_method, result_key):
+def test_s3_control_get_resources(test, resource, list_method, result_key, id_key):
     p = test.load_policy(
         {'name': 'ap', 'resource': resource},
         config={'account_id': ACCOUNT_ID},
@@ -59,16 +66,16 @@ def test_s3_access_point_get_resources(test, resource, list_method, result_key):
     manager = p.resource_manager
     client = mock.Mock()
     client.can_paginate.return_value = False
-    access_points = [{'Name': 'alpha'}, {'Name': 'beta'}, {'Name': 'gamma'}]
-    list_access_points = getattr(client, list_method)
-    list_access_points.return_value = {result_key: access_points}
+    listed_resources = [{id_key: 'alpha'}, {id_key: 'beta'}, {id_key: 'gamma'}]
+    list_resources = getattr(client, list_method)
+    list_resources.return_value = {result_key: listed_resources}
     test.patch(manager, 'get_client', lambda: client)
 
-    assert manager.resources(augment=False) == access_points
+    assert manager.resources(augment=False) == listed_resources
     assert manager.get_resources(['gamma', 'missing', 'alpha'], augment=False) == [
-        {'Name': 'alpha'}, {'Name': 'gamma'}
+        {id_key: 'alpha'}, {id_key: 'gamma'}
     ]
-    assert list_access_points.call_args_list == [
+    assert list_resources.call_args_list == [
         mock.call(AccountId=ACCOUNT_ID), mock.call(AccountId=ACCOUNT_ID)
     ]
 
