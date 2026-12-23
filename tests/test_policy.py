@@ -1142,6 +1142,79 @@ class PolicyMetaLint(BaseTest):
                 % (len(missing), "\n\t".join(sorted(missing)))
             )
 
+    def test_action_permissions_cover_api_calls(self):
+        # actions whose declared permissions have to track the api calls
+        # that the configured action goes on to make.
+        for resource, action, expected in (
+            ('cfn', {'type': 'delete', 'force': True},
+             {'cloudformation:DeleteStack', 'cloudformation:UpdateTerminationProtection'}),
+            ('cfn', {'type': 'set-protection'},
+             {'cloudformation:UpdateTerminationProtection'}),
+            ('ec2', {'type': 'set-instance-profile', 'name': 'default'},
+             {'ec2:AssociateIamInstanceProfile',
+              'ec2:DescribeIamInstanceProfileAssociations',
+              'ec2:DisassociateIamInstanceProfile',
+              'ec2:ReplaceIamInstanceProfileAssociation',
+              'iam:PassRole'}),
+            ('ecs-service', {'type': 'delete'},
+             {'ecs:DeleteService', 'ecs:UpdateService'}),
+            ('hostedzone', {'type': 'delete'}, {'route53:DeleteHostedZone'}),
+            ('hostedzone', {'type': 'delete', 'force': True},
+             {'route53:DeleteHostedZone',
+              'route53:ListResourceRecordSets',
+              'route53:ChangeResourceRecordSets'}),
+            ('iam-policy', {'type': 'delete'},
+             {'iam:DeletePolicy', 'iam:DeletePolicyVersion', 'iam:ListPolicyVersions'}),
+            ('iam-role', {'type': 'delete'},
+             {'iam:DeleteRole', 'iam:DeleteInstanceProfile'}),
+            ('iam-role', {'type': 'delete', 'force': True},
+             {'iam:DeleteRole',
+              'iam:DeleteInstanceProfile',
+              'iam:ListAttachedRolePolicies',
+              'iam:DetachRolePolicy',
+              'iam:ListRolePolicies',
+              'iam:DeleteRolePolicy',
+              'iam:ListInstanceProfilesForRole',
+              'iam:RemoveRoleFromInstanceProfile'}),
+            ('iam-role', {'type': 'set-boundary', 'policy': 'dev'},
+             {'iam:PutRolePermissionsBoundary'}),
+            ('iam-role', {'type': 'set-boundary', 'state': 'absent'},
+             {'iam:DeleteRolePermissionsBoundary'}),
+            ('iam-user', {'type': 'set-boundary', 'policy': 'dev'},
+             {'iam:PutUserPermissionsBoundary'}),
+            ('iam-user', {'type': 'set-boundary', 'state': 'absent'},
+             {'iam:DeleteUserPermissionsBoundary'}),
+            ('kafka', {'type': 'set-monitoring', 'config': {'EnhancedMonitoring': 'DEFAULT'}},
+             {'kafka:UpdateMonitoring'}),
+            ('kms-key', {'type': 'set-rotation'}, {'kms:EnableKeyRotation'}),
+            ('kms-key', {'type': 'set-rotation', 'state': False},
+             {'kms:DisableKeyRotation'}),
+            ('rds-cluster', {'type': 'delete'},
+             {'rds:DeleteDBCluster', 'rds:DeleteDBInstance'}),
+            ('rds-cluster', {'type': 'delete', 'delete-instances': False},
+             {'rds:DeleteDBCluster'}),
+        ):
+            with self.subTest(resource=resource, action=action):
+                p = self.load_policy(
+                    {'name': 'permcheck', 'resource': resource, 'actions': [action]})
+                self.assertEqual(
+                    set(p.resource_manager.actions[0].get_permissions()), expected)
+
+        p = self.load_policy({
+            'name': 'permcheck',
+            'resource': 'rest-resource',
+            'filters': [{'type': 'rest-method', 'key': 'authorizationType', 'value': 'NONE'}],
+            'actions': [{
+                'type': 'update-method',
+                'patch': [{'op': 'replace', 'path': '/authorizationType', 'value': 'AWS_IAM'}]}]})
+        self.assertEqual(
+            set(p.resource_manager.actions[0].get_permissions()), {'apigateway:PATCH'})
+
+        p = self.load_policy(
+            {'name': 'permcheck', 'resource': 'iam-user', 'actions': ['delete']})
+        self.assertIn(
+            'iam:ListUserPolicies', p.resource_manager.actions[0].get_permissions())
+
     def test_deprecation_dates(self):
         def check_deprecations(source):
             issues = set()

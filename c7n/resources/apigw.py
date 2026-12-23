@@ -1058,7 +1058,7 @@ class UpdateRestMethod(BaseAction):
         'update-method',
         patch={'type': 'array', 'items': OP_SCHEMA},
         required=['patch'])
-    permissions = ('apigateway:GET',)
+    permissions = ('apigateway:PATCH',)
 
     def validate(self):
         found = False

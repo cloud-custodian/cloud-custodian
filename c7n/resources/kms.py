@@ -453,6 +453,11 @@ class _KmsKeyRotationBase(BaseAction):
     permissions = ('kms:EnableKeyRotation',)
     schema = type_schema('set-rotation', state={'type': 'boolean'})
 
+    def get_permissions(self):
+        if self.data.get('state', True):
+            return self.permissions
+        return ('kms:DisableKeyRotation',)
+
     def process(self, keys):
         client = local_session(self.manager.session_factory).client('kms')
         for k in keys:
