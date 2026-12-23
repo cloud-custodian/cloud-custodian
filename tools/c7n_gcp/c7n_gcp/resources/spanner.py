@@ -67,21 +67,13 @@ class SpannerInstanceBackup(ChildResourceManager):
         parent_spec = {
             'resource': 'spanner-instance',
             'child_enum_params': {
-                ('instances', 'parent')},
+                ('name', 'parent')},
             'use_child_query': True,
         }
         default_report_fields = ['name', 'expireTime']
         permissions = ('spanner.backups.list',)
         asset_type = 'spanner.googleapis.com/Backup'
         allow_metrics_filters = False
-
-    def _get_child_enum_args(self, parent_instance):
-        return {
-            'parent': 'projects/{}/instances/{}'.format(
-                local_session(self.session_factory).get_default_project(),
-                parent_instance['displayName'],
-            )
-        }
 
 
 @SpannerInstanceBackup.filter_registry.register('time-range')
