@@ -1,9 +1,11 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
-from ..azure_common import BaseTest, arm_template, cassette_name
+from ..azure_common import BaseTest, arm_template, cassette_name, strict_cassette
 from c7n_azure.resources.cosmos_db import (CosmosDBChildResource, CosmosDBFirewallRulesFilter,
-                                           CosmosFirewallBypassFilter,
-                                           PORTAL_IPS, AZURE_CLOUD_IPS, THROUGHPUT_MULTIPLIER)
+                                           CosmosFirewallBypassFilter, CosmosSetFirewallAction,
+                                           PORTAL_IPS, LEGACY_PORTAL_IPS, MONGO_PORTAL_IPS,
+                                           CASSANDRA_PORTAL_IPS, AZURE_CLOUD_IPS,
+                                           THROUGHPUT_MULTIPLIER)
 from c7n_azure.session import Session
 from unittest.mock import patch, Mock
 from netaddr import IPSet
@@ -19,7 +21,12 @@ def get_ext_ip():
 
 
 def get_portal_ips():
-    # https://docs.microsoft.com/en-us/azure/cosmos-db/how-to-configure-firewall?WT.mc_id=Portal-Microsoft_Azure_DocumentDB#connections-from-the-azure-portal
+    # https://learn.microsoft.com/en-us/azure/cosmos-db/how-to-configure-firewall
+    return set('13.91.105.215,4.210.172.107,13.88.56.148,40.91.218.243'.split(','))
+
+
+def get_legacy_portal_ips():
+    # retired in 2024 but still on older accounts, the firewall_action cassette has these
     return set('104.42.195.92,40.76.54.131,52.176.6.30,52.169.50.45,52.187.184.26'.split(','))
 
 
@@ -324,6 +331,27 @@ class CosmosDBFirewallFilterTest(BaseTest):
         expected = IPSet(['10.0.0.0/16', '8.8.8.8'] + PORTAL_IPS[1:])
         self.assertEqual(expected, self._get_filter()._query_rules(resource))
 
+    def test_query_regular_plus_legacy_portal(self):
+        extra = ','.join(LEGACY_PORTAL_IPS)
+        resource = {'properties': {'ipRules': get_ip_rules(extra + ',10.0.0.0/16,8.8.8.8'),
+                                   'isVirtualNetworkFilterEnabled': False}}
+        expected = IPSet(['10.0.0.0/16', '8.8.8.8'])
+        self.assertEqual(expected, self._get_filter()._query_rules(resource))
+
+    def test_query_regular_plus_both_portal(self):
+        extra = ','.join(PORTAL_IPS + LEGACY_PORTAL_IPS)
+        resource = {'properties': {'ipRules': get_ip_rules(extra + ',10.0.0.0/16,8.8.8.8'),
+                                   'isVirtualNetworkFilterEnabled': False}}
+        expected = IPSet(['10.0.0.0/16', '8.8.8.8'])
+        self.assertEqual(expected, self._get_filter()._query_rules(resource))
+
+    def test_query_regular_plus_partial_legacy_portal(self):
+        extra = ','.join(LEGACY_PORTAL_IPS[1:])
+        resource = {'properties': {'ipRules': get_ip_rules(extra + ',10.0.0.0/16,8.8.8.8'),
+                                   'isVirtualNetworkFilterEnabled': False}}
+        expected = IPSet(['10.0.0.0/16', '8.8.8.8'] + LEGACY_PORTAL_IPS[1:])
+        self.assertEqual(expected, self._get_filter()._query_rules(resource))
+
     def _get_filter(self, mode='equal'):
         data = {mode: ['10.0.0.0/8', '127.0.0.1']}
         return CosmosDBFirewallRulesFilter(data, Mock())
@@ -342,6 +370,12 @@ class CosmosDBFirewallBypassFilterTest(BaseTest):
         [get_ip_rules(','.join(PORTAL_IPS + ['10.0.0.8'])), False, ['Portal']],
         [get_ip_rules(','.join(AZURE_CLOUD_IPS + PORTAL_IPS + ['10.0.0.8'])), False,
          ['AzureCloud', 'Portal']],
+        [get_ip_rules(','.join(LEGACY_PORTAL_IPS)), False, ['Portal']],
+        [get_ip_rules(','.join(AZURE_CLOUD_IPS + LEGACY_PORTAL_IPS + ['10.0.0.8'])), False,
+         ['AzureCloud', 'Portal']],
+        [get_ip_rules(','.join(PORTAL_IPS + LEGACY_PORTAL_IPS)), False, ['Portal']],
+        [get_ip_rules(','.join(PORTAL_IPS[1:] + ['10.0.0.8'])), False, []],
+        [get_ip_rules(','.join(LEGACY_PORTAL_IPS[1:] + ['10.0.0.8'])), False, []],
     ]
 
     @parameterized.expand(scenarios)
@@ -350,6 +384,139 @@ class CosmosDBFirewallBypassFilterTest(BaseTest):
                                    'isVirtualNetworkFilterEnabled': vnet_filter_enabled}}
         f = CosmosFirewallBypassFilter({'mode': 'equal', 'list': []}, Mock())
         self.assertEqual(expected, f._query_bypass(resource))
+
+
+class CosmosDBPortalIpsTest(BaseTest):
+    resource_group = 'test_cosmosdb-firewall'
+    recording_resource_group = resource_group
+    other_ip = '1.2.3.4'
+    sql = {'kind': 'GlobalDocumentDB', 'capabilities': []}
+    mongo = {'kind': 'MongoDB', 'capabilities': []}
+    cassandra = {'kind': 'GlobalDocumentDB', 'capabilities': [{'name': 'EnableCassandra'}]}
+
+    def _account(self, api, ips):
+        return {'name': 'cctestcosmosdb',
+                'resourceGroup': 'test_rg',
+                'kind': api['kind'],
+                'properties': {'ipRules': get_ip_rules(','.join(ips + [self.other_ip])),
+                               'capabilities': api['capabilities'],
+                               'isVirtualNetworkFilterEnabled': False,
+                               'readLocations': []}}
+
+    def _policy(self, filters=(), actions=()):
+        return self.load_policy({
+            'name': 'test-cosmosdb-portal-bypass',
+            'resource': 'azure.cosmosdb',
+            'filters': [{'type': 'value',
+                         'key': 'resourceGroup',
+                         'value': self.resource_group},
+                        *filters],
+            'actions': list(actions),
+        })
+
+    @parameterized.expand([
+        ('sql', sql, PORTAL_IPS, ['Portal']),
+        ('mongo', mongo, PORTAL_IPS + MONGO_PORTAL_IPS, ['Portal']),
+        ('mongo_missing_mongo_ips', mongo, PORTAL_IPS, []),
+        ('mongo_legacy', mongo, LEGACY_PORTAL_IPS, ['Portal']),
+        ('cassandra', cassandra, PORTAL_IPS + CASSANDRA_PORTAL_IPS, ['Portal']),
+        ('cassandra_missing_cassandra_ips', cassandra, PORTAL_IPS, []),
+        ('cassandra_with_mongo_ips', cassandra, PORTAL_IPS + MONGO_PORTAL_IPS, []),
+    ])
+    def test_bypass_filter(self, _name, api, ips, expected):
+        f = CosmosFirewallBypassFilter({'mode': 'equal', 'list': []}, Mock())
+        assert f._query_bypass(self._account(api, ips)) == expected
+
+    @parameterized.expand([
+        ('mongo', mongo, PORTAL_IPS + MONGO_PORTAL_IPS, []),
+        ('cassandra', cassandra, PORTAL_IPS + CASSANDRA_PORTAL_IPS, []),
+        ('mongo_missing_mongo_ips', mongo, PORTAL_IPS, PORTAL_IPS),
+        ('sql_with_mongo_ips', sql, PORTAL_IPS + MONGO_PORTAL_IPS, MONGO_PORTAL_IPS),
+    ])
+    def test_rules_filter(self, _name, api, ips, leftover):
+        f = CosmosDBFirewallRulesFilter({'equal': [self.other_ip]}, Mock())
+        assert f._query_rules(self._account(api, ips)) == IPSet([self.other_ip, *leftover])
+
+    @parameterized.expand([
+        ('sql', sql, [], {'bypass-rules': ['Portal']}, PORTAL_IPS),
+        ('mongo', mongo, [], {'bypass-rules': ['Portal']}, PORTAL_IPS + MONGO_PORTAL_IPS),
+        ('cassandra', cassandra, [], {'bypass-rules': ['Portal']},
+         PORTAL_IPS + CASSANDRA_PORTAL_IPS),
+        ('legacy_append_keeps_legacy', sql, LEGACY_PORTAL_IPS, {'bypass-rules': ['Portal']},
+         LEGACY_PORTAL_IPS + PORTAL_IPS),
+        ('legacy_replace_moves_to_current', sql, LEGACY_PORTAL_IPS,
+         {'append': False, 'ip-rules': [other_ip]}, PORTAL_IPS),
+        ('current_replace_keeps_portal', mongo, PORTAL_IPS + MONGO_PORTAL_IPS,
+         {'append': False, 'ip-rules': [other_ip]}, PORTAL_IPS + MONGO_PORTAL_IPS),
+        ('replace_removes_portal', sql, PORTAL_IPS,
+         {'append': False, 'ip-rules': [other_ip], 'bypass-rules': []}, []),
+    ])
+    def test_set_firewall_rules(self, _name, api, ips, options, portal):
+        action = CosmosSetFirewallAction({'type': 'set-firewall-rules', **options})
+        action.append = options.get('append', True)
+        action.client = Mock()
+
+        action._process_resource(self._account(api, ips))
+
+        sent = action.client.database_accounts.begin_create_or_update.call_args[1]
+        ip_rules = sent['create_update_parameters']['properties']['ipRules']
+        assert {r['ipAddressOrRange'] for r in ip_rules} == {self.other_ip, *portal}
+
+    def _cases(self, resources):
+        """account name -> its firewall ips, names are cctestcosmosfw-<case>-<unique suffix>"""
+        return {r['name'].split('-')[1]: {i['ipAddressOrRange'] for i in r['properties']['ipRules']}
+                for r in resources}
+
+    @arm_template('cosmosdb-firewall.json')
+    @strict_cassette('portal-bypass')
+    def test_portal_bypass(self):
+        """cosmosdb-firewall.json has accounts with portal access on (current, legacy, mongo,
+        cass) and off (none, mongobase, cassnone). provision.sh resets them before re-recording
+        """
+        portal = {'type': 'firewall-bypass', 'mode': 'include', 'list': ['Portal']}
+        only_other_ip = {'type': 'firewall-rules', 'equal': [self.other_ip]}
+
+        # mongobase still shows the base portal ips since it's missing the mongo ones
+        assert set(self._cases(self._policy(filters=[only_other_ip]).run())) == {
+            'current', 'legacy', 'mongo', 'cass', 'none', 'cassnone'}
+
+        p = self._policy(filters=[{'not': [portal]}], actions=[
+            {'type': 'set-firewall-rules', 'bypass-rules': ['Portal']}])
+        operations = type(local_session(Session).client(
+            'azure.mgmt.cosmosdb.CosmosDBManagementClient').database_accounts)
+        begin_create_or_update = operations.begin_create_or_update
+        sent = []
+
+        def wait_for_update(client, *args, **kwargs):
+            sent.append(kwargs['create_update_parameters'])
+            # the action doesn't wait on its updates, so wait on each one here before
+            # the next goes out. while recording, vcr can miss a request sent while
+            # another thread is polling. playback skips polling so this is instant
+            poller = begin_create_or_update(client, *args, **kwargs)
+            poller.wait()
+            return poller
+
+        # only the accounts without portal access get picked up and fixed
+        with patch.object(operations, 'begin_create_or_update', wait_for_update):
+            assert set(self._cases(p.run())) == {'none', 'mongobase', 'cassnone'}
+        # the cassette doesn't keep request bodies, so on playback this is the only
+        # check on what each update asked for
+        assert self._cases(sent) == {
+            'none': {self.other_ip, *PORTAL_IPS},
+            'mongobase': {self.other_ip, *PORTAL_IPS, *MONGO_PORTAL_IPS},
+            'cassnone': {self.other_ip, *PORTAL_IPS, *CASSANDRA_PORTAL_IPS},
+        }
+
+        after = self._cases(self._policy(filters=[portal, only_other_ip]).run())
+        assert after == {
+            'current': {self.other_ip, *PORTAL_IPS},
+            'legacy': {self.other_ip, *LEGACY_PORTAL_IPS},
+            'mongo': {self.other_ip, *PORTAL_IPS, *MONGO_PORTAL_IPS},
+            'cass': {self.other_ip, *PORTAL_IPS, *CASSANDRA_PORTAL_IPS},
+            'none': {self.other_ip, *PORTAL_IPS},
+            'mongobase': {self.other_ip, *PORTAL_IPS, *MONGO_PORTAL_IPS},
+            'cassnone': {self.other_ip, *PORTAL_IPS, *CASSANDRA_PORTAL_IPS},
+        }
 
 
 class CosmosDBFirewallActionTest(BaseTest):
@@ -382,7 +549,7 @@ class CosmosDBFirewallActionTest(BaseTest):
         _, args, kwargs = update_mock.mock_calls[0]
 
         expected = set(['11.12.13.14', '21.22.23.24', get_ext_ip()])
-        expected.update(get_portal_ips())
+        expected.update(get_portal_ips() | get_legacy_portal_ips())
         actual = set([ip['ipAddressOrRange']
                       for ip in kwargs['create_update_parameters']['properties']['ipRules']])
 
@@ -531,7 +698,7 @@ class CosmosDBFirewallActionTest(BaseTest):
         _, args, kwargs = update_mock.mock_calls[0]
 
         expected = set(['11.12.13.14', '21.22.23.24', get_ext_ip()])
-        expected.update(get_portal_ips())
+        expected.update(get_portal_ips() | get_legacy_portal_ips())
         actual = set([ip['ipAddressOrRange']
                       for ip in kwargs['create_update_parameters']['properties']['ipRules']])
 

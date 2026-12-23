@@ -30,12 +30,43 @@ from functools import lru_cache
 max_workers = constants.DEFAULT_MAX_THREAD_WORKERS
 log = logging.getLogger('custodian.azure.cosmosdb')
 THROUGHPUT_MULTIPLIER = 100
-PORTAL_IPS = ['104.42.195.92',
-              '40.76.54.131',
-              '52.176.6.30',
-              '52.169.50.45',
-              '52.187.184.26']
+# https://learn.microsoft.com/en-us/azure/cosmos-db/how-to-configure-firewall
+PORTAL_IPS = ['13.91.105.215',
+              '4.210.172.107',
+              '13.88.56.148',
+              '40.91.218.243']
+MONGO_PORTAL_IPS = ['20.245.81.54',
+                    '40.118.23.126',
+                    '40.80.152.199',
+                    '13.95.130.121']
+CASSANDRA_PORTAL_IPS = ['40.113.96.14',
+                        '104.42.11.145',
+                        '137.117.230.240',
+                        '168.61.72.237']
+# old portal ips microsoft retired in 2024, but accounts that turned on portal
+# access before that still have them so they still count as the portal bypass
+LEGACY_PORTAL_IPS = ['104.42.195.92',
+                     '40.76.54.131',
+                     '52.176.6.30',
+                     '52.169.50.45',
+                     '52.187.184.26']
 AZURE_CLOUD_IPS = ['0.0.0.0']  # nosec
+
+
+def _portal_ips(resource):
+    """the portal ips this account needs, mongo and cassandra accounts need a few more"""
+    ips = set(PORTAL_IPS)
+    if resource.get('kind') == 'MongoDB':
+        ips.update(MONGO_PORTAL_IPS)
+    if any(c.get('name') == 'EnableCassandra'
+           for c in resource['properties'].get('capabilities') or []):
+        ips.update(CASSANDRA_PORTAL_IPS)
+    return ips
+
+
+def _portal_ip_sets_present(resource, ips):
+    """the portal ip sets (current or legacy) that are fully in ips"""
+    return [s for s in (_portal_ips(resource), set(LEGACY_PORTAL_IPS)) if s.issubset(ips)]
 
 
 @resources.register('cosmosdb')
@@ -92,8 +123,8 @@ class CosmosDBFirewallRulesFilter(FirewallRulesFilter):
         parts = set([ipRule['ipAddressOrRange'] for ipRule in ip_rules])
 
         # Exclude magic strings representing Portal and Azure Cloud
-        if set(PORTAL_IPS).issubset(parts):
-            parts = parts - set(PORTAL_IPS)
+        for portal_ips in _portal_ip_sets_present(resource, parts):
+            parts = parts - portal_ips
         if set(AZURE_CLOUD_IPS).issubset(parts):
             parts = parts - set(AZURE_CLOUD_IPS)
 
@@ -141,7 +172,7 @@ class CosmosFirewallBypassFilter(FirewallBypassFilter):
         if set(AZURE_CLOUD_IPS).issubset(parts):
             result.append('AzureCloud')
 
-        if set(PORTAL_IPS).issubset(parts):
+        if _portal_ip_sets_present(resource, parts):
             result.append('Portal')
 
         return result
@@ -694,6 +725,10 @@ class CosmosSetFirewallAction(SetFirewallAction):
      Note that there are firewall rule number limits.  The limit for CosmosDB is
      1000 rules (maximum tested rule count).
 
+     The ``Portal`` bypass rule adds the Azure portal IPs for the account's API,
+     including the extra ones MongoDB and Cassandra accounts need. Accounts that
+     still have the portal IPs retired in 2024 are treated as having ``Portal`` on.
+
      .. code-block:: yaml
 
          - type: set-firewall-rules
@@ -787,14 +822,14 @@ class CosmosSetFirewallAction(SetFirewallAction):
         if set(AZURE_CLOUD_IPS).issubset(existing_ip):
             existing_bypass.append('AzureCloud')
 
-        if set(PORTAL_IPS).issubset(existing_ip):
+        if _portal_ip_sets_present(resource, existing_ip):
             existing_bypass.append('Portal')
 
         # If unset, then we put the old values back in to emulate patch behavior
         bypass_rules = self.data.get('bypass-rules', existing_bypass)
 
         if 'Portal' in bypass_rules:
-            ip_rules.extend(set(PORTAL_IPS).difference(ip_rules))
+            ip_rules.extend(_portal_ips(resource).difference(ip_rules))
         if 'AzureCloud' in bypass_rules:
             ip_rules.extend(set(AZURE_CLOUD_IPS).difference(ip_rules))
 
