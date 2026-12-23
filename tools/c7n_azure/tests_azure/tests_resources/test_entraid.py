@@ -7,6 +7,8 @@ import requests
 from datetime import datetime, timezone
 from pytest_terraform import terraform
 
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
+from c7n_azure.graph_utils import GraphResourceManager
 from c7n_azure.resources.entraid_user import (
     EntraIDUser
 )
@@ -2166,9 +2168,9 @@ class EntraIDOrganizationTest(BaseTest):
         self.assertEqual(filtered[0]['id'], 'org1')
         self.assertEqual(filtered[0]['lockoutThreshold'], 12)
 
-    @patch('c7n_azure.resources.entraid_organization.requests.get')
+    @patch('c7n_azure.resources.entraid_organization.requests.request')
     @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.get_client')
-    def test_make_graph_request_beta_api(self, mock_get_client, mock_requests_get):
+    def test_make_graph_request_beta_api(self, mock_get_client, mock_requests_request):
         """Test make_graph_request method for beta API endpoints"""
         # Setup mock session and credentials
         mock_token = Mock()
@@ -2190,7 +2192,7 @@ class EntraIDOrganizationTest(BaseTest):
             }]
         }
         mock_response.raise_for_status = Mock()
-        mock_requests_get.return_value = mock_response
+        mock_requests_request.return_value = mock_response
 
         policy = self.load_policy({
             'name': 'test-beta-api',
@@ -2200,11 +2202,12 @@ class EntraIDOrganizationTest(BaseTest):
         resource_mgr = policy.resource_manager
         result = resource_mgr.make_graph_request('directorySettingTemplates')
 
-        # Verify beta API was called
-        mock_requests_get.assert_called_once()
-        call_args = mock_requests_get.call_args
-        self.assertIn('beta', call_args[0][0])
-        self.assertIn('directorySettingTemplates', call_args[0][0])
+        # Verify the beta API was called; request() takes (method, url)
+        mock_requests_request.assert_called_once()
+        call_args = mock_requests_request.call_args
+        self.assertEqual(call_args[0][0], 'GET')
+        self.assertIn('beta', call_args[0][1])
+        self.assertIn('directorySettingTemplates', call_args[0][1])
 
         # Verify headers
         headers = call_args[1]['headers']
@@ -2214,9 +2217,10 @@ class EntraIDOrganizationTest(BaseTest):
         # Verify result
         self.assertEqual(result['value'][0]['id'], 'template1')
 
-    @patch('c7n_azure.resources.entraid_organization.requests.get')
+    @patch('c7n_azure.resources.entraid_organization.requests.request')
     @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.get_client')
-    def test_make_graph_request_beta_api_http_error(self, mock_get_client, mock_requests_get):
+    def test_make_graph_request_beta_api_http_error(
+            self, mock_get_client, mock_requests_request):
         """Test make_graph_request error handling for beta API HTTP errors"""
         # Setup mock session and credentials
         mock_token = Mock()
@@ -2232,7 +2236,7 @@ class EntraIDOrganizationTest(BaseTest):
         # Setup mock response to raise HTTP error
         mock_response = Mock()
         mock_response.raise_for_status.side_effect = requests.HTTPError('403 Forbidden')
-        mock_requests_get.return_value = mock_response
+        mock_requests_request.return_value = mock_response
 
         policy = self.load_policy({
             'name': 'test-beta-api-error',
@@ -2415,6 +2419,420 @@ class EntraIDOrganizationTest(BaseTest):
 
         # Should return empty list when settings API fails
         self.assertEqual(len(filtered), 0)
+
+    # --- set-named-location action ---------------------------------------
+
+    IP_LOCATION_BODY = {
+        '@odata.type': '#microsoft.graph.ipNamedLocation',
+        'displayName': 'Corporate trusted network',
+        'isTrusted': True,
+        'ipRanges': [
+            {'@odata.type': '#microsoft.graph.iPv4CidrRange',
+             'cidrAddress': '203.0.113.0/24'}
+        ],
+    }
+
+    def _org_side_effect(self, named_locations):
+        """Serve the org enumeration and the named location list."""
+        def side_effect(endpoint, method='GET', data=None):
+            if endpoint == 'organization':
+                return {'value': [{'id': 'tenant-1', 'displayName': 'Contoso'}]}
+            if endpoint == 'identity/conditionalAccess/namedLocations':
+                if method == 'GET':
+                    return {'value': [dict(r) for r in named_locations]}
+                return dict(data, id='created-1')
+            return {'value': []}
+        return side_effect
+
+    def test_entraid_organization_set_named_location_schema_validate(self):
+        """Both subtypes validate as a create body"""
+        with self.sign_out_patch():
+            p = self.load_policy({
+                'name': 'test-set-named-location',
+                'resource': 'azure.entraid-organization',
+                'actions': [
+                    {'type': 'set-named-location',
+                     'location': self.IP_LOCATION_BODY}
+                ]
+            }, validate=True)
+            self.assertTrue(p)
+
+            p = self.load_policy({
+                'name': 'test-set-named-location-country',
+                'resource': 'azure.entraid-organization',
+                'actions': [
+                    {'type': 'set-named-location', 'location': {
+                        '@odata.type': '#microsoft.graph.countryNamedLocation',
+                        'displayName': 'Allowed countries',
+                        'countriesAndRegions': ['US'],
+                    }}
+                ]
+            }, validate=True)
+            self.assertTrue(p)
+
+    def test_entraid_organization_set_named_location_requires_discriminator(self):
+        body = {k: v for k, v in self.IP_LOCATION_BODY.items() if k != '@odata.type'}
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-set-named-location-no-type',
+                    'resource': 'azure.entraid-organization',
+                    'actions': [{'type': 'set-named-location', 'location': body}]
+                }, validate=True)
+
+    def test_entraid_organization_set_named_location_requires_ranges(self):
+        """Graph requires the subtype's own collection on create"""
+        body = {k: v for k, v in self.IP_LOCATION_BODY.items() if k != 'ipRanges'}
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-set-named-location-no-ranges',
+                    'resource': 'azure.entraid-organization',
+                    'actions': [{'type': 'set-named-location', 'location': body}]
+                }, validate=True)
+
+    def test_entraid_organization_set_named_location_rejects_mixed_subtypes(self):
+        """A create body cannot mix the two subtypes' properties"""
+        body = dict(self.IP_LOCATION_BODY, countriesAndRegions=['US'])
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-set-named-location-mixed',
+                    'resource': 'azure.entraid-organization',
+                    'actions': [{'type': 'set-named-location', 'location': body}]
+                }, validate=True)
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_set_named_location_creates(self, mock_graph_request):
+        """With no location of that name, the body is POSTed as given"""
+        mock_graph_request.side_effect = self._org_side_effect([])
+
+        p = self.load_policy({
+            'name': 'ensure-trusted-corporate-network',
+            'resource': 'azure.entraid-organization',
+            'actions': [
+                {'type': 'set-named-location', 'location': self.IP_LOCATION_BODY}
+            ]
+        })
+        p.run()
+
+        posts = [c for c in mock_graph_request.call_args_list
+                 if c.kwargs.get('method') == 'POST']
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0].args[0], 'identity/conditionalAccess/namedLocations')
+        self.assertEqual(posts[0].kwargs['data'], self.IP_LOCATION_BODY)
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_set_named_location_is_idempotent(self, mock_graph_request):
+        """An existing location with that displayName is left alone"""
+        mock_graph_request.side_effect = self._org_side_effect([{
+            'id': 'already-there',
+            'displayName': 'Corporate trusted network',
+            '@odata.type': '#microsoft.graph.ipNamedLocation',
+            'isTrusted': False,
+        }])
+
+        p = self.load_policy({
+            'name': 'ensure-trusted-corporate-network',
+            'resource': 'azure.entraid-organization',
+            'actions': [
+                {'type': 'set-named-location', 'location': self.IP_LOCATION_BODY}
+            ]
+        })
+        p.run()
+
+        writes = [c for c in mock_graph_request.call_args_list
+                  if c.kwargs.get('method') in ('POST', 'PATCH')]
+        self.assertEqual(writes, [])
+
+    def test_entraid_organization_make_graph_request_forwards_data(self):
+        """The beta override forwards data to the parent, so writes work through it"""
+        p = self.load_policy({
+            'name': 'test-org-forwards-data',
+            'resource': 'azure.entraid-organization'
+        })
+        manager = p.resource_manager
+
+        with patch.object(GraphResourceManager, 'make_graph_request') as parent:
+            manager.make_graph_request(
+                'identity/conditionalAccess/namedLocations',
+                method='POST', data={'displayName': 'x'})
+
+        self.assertEqual(
+            parent.call_args.args,
+            ('identity/conditionalAccess/namedLocations', 'POST', {'displayName': 'x'}))
+
+    # --- update-directory-setting action ---------------------------------
+
+    TEMPLATE_ID = '5cf42378-d67d-4f36-ba46-e8b86229381d'
+    SETTING_ID = '7a1c3f22-4b9e-4d7a-9c21-8f3b2e6d5a04'
+
+    # The names, order and string typing below are what /beta/settings returns
+    # for the Password Rule Settings template; only LockoutThreshold is made
+    # non-compliant, so the action has exactly one entry to change.
+    PASSWORD_SETTING = {
+        'id': SETTING_ID,
+        'templateId': TEMPLATE_ID,
+        'values': [
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '60'},
+            {'name': 'LockoutThreshold', 'value': '15'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ],
+    }
+
+    OTHER_TEMPLATE_ID = 'dffd5d46-95e8-4d64-b3b2-ca6a6e4c5a1f'
+
+    # A second template and the setting made from it. Both carry a
+    # LockoutThreshold, so picking the wrong one still writes rather than
+    # bailing out, and the test can tell which was chosen.
+    OTHER_TEMPLATE = {'id': OTHER_TEMPLATE_ID, 'displayName': 'Consent Policy Settings'}
+
+    OTHER_SETTING = {
+        'id': 'b4e2a8c7-1d93-4f05-8a6e-2c7b9d3f1e40',
+        'templateId': OTHER_TEMPLATE_ID,
+        'values': [{'name': 'LockoutThreshold', 'value': '15'}],
+    }
+
+    def _directory_setting_side_effect(self, templates=None, settings=None):
+        """Serve the org enumeration, the setting templates and the settings."""
+        if templates is None:
+            templates = [{'id': self.TEMPLATE_ID, 'displayName': 'Password Rule Settings'}]
+        if settings is None:
+            settings = [self.PASSWORD_SETTING]
+
+        def side_effect(endpoint, method='GET', data=None):
+            if endpoint == 'organization':
+                return {'value': [{'id': 'tenant-1', 'displayName': 'Contoso'}]}
+            if endpoint == 'directorySettingTemplates':
+                return {'value': [dict(t) for t in templates]}
+            if endpoint == 'settings':
+                return {'value': [dict(s) for s in settings]}
+            return None
+        return side_effect
+
+    @staticmethod
+    def _patch_calls(mock_graph_request):
+        return [c for c in mock_graph_request.call_args_list
+                if c.kwargs.get('method') == 'PATCH']
+
+    def _lockout_policy(self, values=None):
+        return {
+            'name': 'lockout-threshold-remediate',
+            'resource': 'azure.entraid-organization',
+            'actions': [{
+                'type': 'update-directory-setting',
+                'template_display_name': 'Password Rule Settings',
+                'values': values if values is not None else {'LockoutThreshold': '10'},
+            }]
+        }
+
+    def test_entraid_organization_update_directory_setting_schema_validate(self):
+        """A template name and one string value is a valid action"""
+        with self.sign_out_patch():
+            p = self.load_policy(self._lockout_policy(), validate=True)
+            assert p
+
+    def test_entraid_organization_update_directory_setting_rejects_bare_action_name(self):
+        """The bare string form carries neither required property"""
+        with self.sign_out_patch():
+            with pytest.raises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-update-directory-setting-bare',
+                    'resource': 'azure.entraid-organization',
+                    'actions': ['update-directory-setting']
+                }, validate=True)
+
+    def test_entraid_organization_update_directory_setting_rejects_an_unquoted_number(self):
+        """Graph stores every directory setting value as a string"""
+        with self.sign_out_patch():
+            with pytest.raises(PolicyValidationError):
+                self.load_policy(
+                    self._lockout_policy({'LockoutThreshold': 10}), validate=True)
+
+    def test_entraid_organization_update_directory_setting_rejects_empty_values(self):
+        """An empty values object would patch nothing"""
+        with self.sign_out_patch():
+            with pytest.raises(PolicyValidationError):
+                self.load_policy(self._lockout_policy({}), validate=True)
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_sends_the_whole_collection(
+            self, mock_graph_request):
+        """Entries the policy does not name are sent back unchanged, not dropped"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect()
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        patches = self._patch_calls(mock_graph_request)
+        assert len(patches) == 1
+        assert patches[0].args[0] == f'settings/{self.SETTING_ID}'
+        assert patches[0].kwargs['data'] == {'values': [
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '60'},
+            {'name': 'LockoutThreshold', 'value': '10'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ]}
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_is_a_no_op_when_compliant(
+            self, mock_graph_request):
+        """A setting that already holds those values is left alone"""
+        compliant = dict(self.PASSWORD_SETTING, values=[
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '60'},
+            {'name': 'LockoutThreshold', 'value': '10'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ])
+        mock_graph_request.side_effect = self._directory_setting_side_effect(
+            settings=[compliant])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        assert self._patch_calls(mock_graph_request) == []
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_without_the_template(
+            self, mock_graph_request):
+        """A tenant whose template list has no such name is left alone"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect(templates=[])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        assert self._patch_calls(mock_graph_request) == []
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_without_the_setting(
+            self, mock_graph_request):
+        """A template the tenant never configured has no setting to patch"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect(settings=[])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        assert self._patch_calls(mock_graph_request) == []
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_with_an_unknown_value_name(
+            self, mock_graph_request):
+        """A name the setting does not carry is refused rather than added"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect()
+
+        p = self.load_policy(self._lockout_policy({'LockoutThresold': '10'}))
+        p.run()
+
+        assert self._patch_calls(mock_graph_request) == []
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_patches_a_partial_match(
+            self, mock_graph_request):
+        """One name already compliant does not stop the others being written"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect()
+
+        p = self.load_policy(self._lockout_policy({
+            'LockoutThreshold': '15',           # already what the tenant has
+            'LockoutDurationInSeconds': '300',  # the one that needs changing
+        }))
+        p.run()
+
+        patches = self._patch_calls(mock_graph_request)
+        assert len(patches) == 1
+        assert patches[0].kwargs['data'] == {'values': [
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '300'},
+            {'name': 'LockoutThreshold', 'value': '15'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ]}
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_keeps_unknown_properties(
+            self, mock_graph_request):
+        """A property this action does not know about survives the round trip"""
+        setting = dict(self.PASSWORD_SETTING, values=[
+            {'name': 'LockoutThreshold', 'value': '15', 'isDefault': False},
+            {'name': 'BannedPasswordList', 'value': 'contoso'},
+        ])
+        mock_graph_request.side_effect = self._directory_setting_side_effect(
+            settings=[setting])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        patches = self._patch_calls(mock_graph_request)
+        assert patches[0].kwargs['data'] == {'values': [
+            {'name': 'LockoutThreshold', 'value': '10', 'isDefault': False},
+            {'name': 'BannedPasswordList', 'value': 'contoso'},
+        ]}
+
+    def test_entraid_organization_update_directory_setting_patches_the_beta_root(self):
+        """The PATCH reaches beta/settings/{id}, and a 204 is a success not a decode failure"""
+        p = self.load_policy(self._lockout_policy())
+        manager = p.resource_manager
+        action = manager.actions[0]
+
+        mock_session = Mock()
+        mock_token = Mock()
+        mock_token.token = 'fake-token'
+        mock_session.credentials.get_token.return_value = mock_token
+        mock_session._initialize_session.return_value = None
+
+        # A real Response, so .json() on the empty body would raise
+        response = requests.models.Response()
+        response.status_code = 204
+        response._content = b''
+
+        templates = [{'id': self.TEMPLATE_ID, 'displayName': 'Password Rule Settings'}]
+
+        with patch.object(manager, 'get_client', return_value=mock_session), \
+                patch.object(EntraIDOrganization, 'get_directory_setting_templates',
+                             return_value=templates), \
+                patch.object(EntraIDOrganization, 'get_directory_setting_for_template',
+                             return_value=dict(self.PASSWORD_SETTING)), \
+                patch('c7n_azure.resources.entraid_organization.requests.request',
+                      return_value=response) as mock_request:
+            action.process([])
+
+        args, kwargs = mock_request.call_args
+        assert args == (
+            'PATCH',
+            f'https://graph.microsoft.com/beta/settings/{self.SETTING_ID}')
+        assert kwargs['json'] == {'values': [
+            {'name': 'BannedPasswordCheckOnPremisesMode', 'value': 'Audit'},
+            {'name': 'EnableBannedPasswordCheckOnPremises', 'value': 'True'},
+            {'name': 'EnableBannedPasswordCheck', 'value': 'False'},
+            {'name': 'LockoutDurationInSeconds', 'value': '60'},
+            {'name': 'LockoutThreshold', 'value': '10'},
+            {'name': 'BannedPasswordList', 'value': ''},
+        ]}
+
+    @patch('c7n_azure.resources.entraid_organization.EntraIDOrganization.make_graph_request')
+    def test_entraid_organization_update_directory_setting_picks_by_name_not_position(
+            self, mock_graph_request):
+        """With another template and setting listed first, neither lookup takes the first"""
+        mock_graph_request.side_effect = self._directory_setting_side_effect(
+            templates=[
+                self.OTHER_TEMPLATE,
+                {'id': self.TEMPLATE_ID, 'displayName': 'Password Rule Settings'},
+            ],
+            settings=[self.OTHER_SETTING, self.PASSWORD_SETTING])
+
+        p = self.load_policy(self._lockout_policy())
+        p.run()
+
+        patches = self._patch_calls(mock_graph_request)
+        assert len(patches) == 1
+        assert patches[0].args[0] == f'settings/{self.SETTING_ID}'
 
 
 class EntraIDConditionalAccessTest(BaseTest):
@@ -3608,6 +4026,292 @@ class EntraIDNamedLocationTest(BaseTest):
         # Current implementation returns first page only
         self.assertEqual(len(resources), 1)
         self.assertEqual(resources[0]['id'], 'location-1')
+
+    # --- update action -------------------------------------------------
+
+    # Real GUIDs: get_required_permissions_for_endpoint only normalizes an id
+    # to {id} when it looks like one, so a placeholder id would quietly miss
+    # the named location write-permission branch these tests go through.
+    IP_LOCATION = {
+        'id': '0854951d-5fc0-4eb1-b392-9b2c9d7949c2',
+        'displayName': 'Corporate IP Ranges',
+        '@odata.type': '#microsoft.graph.ipNamedLocation',
+        'isTrusted': False,
+        'ipRanges': [
+            {'@odata.type': '#microsoft.graph.iPv4CidrRange',
+             'cidrAddress': '192.168.1.0/24'}
+        ],
+    }
+
+    COUNTRY_LOCATION = {
+        'id': '7be6b4cd-8e38-4f5f-9c0e-6b2e4e5a1d3f',
+        'displayName': 'US Locations',
+        '@odata.type': '#microsoft.graph.countryNamedLocation',
+        'countriesAndRegions': ['US', 'CA'],
+        'includeUnknownCountriesAndRegions': True,
+    }
+
+    def _graph_side_effect(self, listed):
+        """Serve the enumeration GET from ``listed`` and 204 every write."""
+        def side_effect(endpoint, method='GET', data=None):
+            if method == 'GET':
+                return {'value': [dict(r) for r in listed]}
+            return None
+        return side_effect
+
+    @staticmethod
+    def _patch_calls(mock_graph_request):
+        return [c for c in mock_graph_request.call_args_list
+                if c.kwargs.get('method') == 'PATCH']
+
+    def test_entraid_named_location_update_schema_validate(self):
+        """The update action loads with properties for either subtype"""
+        with self.sign_out_patch():
+            p = self.load_policy({
+                'name': 'test-named-location-update',
+                'resource': 'azure.entraid-named-location',
+                'actions': [
+                    {'type': 'update', 'properties': {'isTrusted': True}}
+                ]
+            }, validate=True)
+            self.assertTrue(p)
+
+            p = self.load_policy({
+                'name': 'test-named-location-update-country',
+                'resource': 'azure.entraid-named-location',
+                'actions': [
+                    {'type': 'update',
+                     'properties': {'includeUnknownCountriesAndRegions': False}}
+                ]
+            }, validate=True)
+            self.assertTrue(p)
+
+    def test_entraid_named_location_update_schema_accepts_shared_property(self):
+        """displayName is legal on both subtypes, so anyOf must accept it alone"""
+        with self.sign_out_patch():
+            p = self.load_policy({
+                'name': 'test-named-location-update-display-name',
+                'resource': 'azure.entraid-named-location',
+                'actions': [
+                    {'type': 'update', 'properties': {'displayName': 'Renamed'}}
+                ]
+            }, validate=True)
+            self.assertTrue(p)
+
+    def test_entraid_named_location_update_schema_rejects_mixed_subtypes(self):
+        """IP and country properties cannot be sent in one request body"""
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-named-location-update-mixed',
+                    'resource': 'azure.entraid-named-location',
+                    'actions': [
+                        {'type': 'update', 'properties': {
+                            'isTrusted': True,
+                            'countriesAndRegions': ['US'],
+                        }}
+                    ]
+                }, validate=True)
+
+    def test_entraid_named_location_update_schema_rejects_unknown_property(self):
+        """Only properties Graph documents as updatable are accepted"""
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-named-location-update-unknown',
+                    'resource': 'azure.entraid-named-location',
+                    'actions': [
+                        {'type': 'update', 'properties': {'id': 'something'}}
+                    ]
+                }, validate=True)
+
+    def test_entraid_named_location_update_schema_rejects_empty_properties(self):
+        """An update that changes nothing is a policy authoring error"""
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-named-location-update-empty',
+                    'resource': 'azure.entraid-named-location',
+                    'actions': [{'type': 'update', 'properties': {}}]
+                }, validate=True)
+
+    def test_entraid_named_location_update_rejects_bare_action_name(self):
+        with self.sign_out_patch():
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-named-location-update-bare',
+                    'resource': 'azure.entraid-named-location',
+                    'actions': ['update']
+                }, validate=True)
+
+    @patch('c7n_azure.resources.entraid_named_locations.EntraIDNamedLocation.make_graph_request')
+    def test_entraid_named_location_update_ip_location(self, mock_graph_request):
+        """An IP location is patched by id, with the subtype discriminator"""
+        mock_graph_request.side_effect = self._graph_side_effect([self.IP_LOCATION])
+
+        p = self.load_policy({
+            'name': 'trust-corporate-network',
+            'resource': 'azure.entraid-named-location',
+            'filters': [{'type': 'value', 'key': 'isTrusted', 'value': False}],
+            'actions': [{'type': 'update', 'properties': {'isTrusted': True}}]
+        })
+        resources = p.run()
+
+        self.assertEqual(len(resources), 1)
+        calls = self._patch_calls(mock_graph_request)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            calls[0].args[0],
+            f"identity/conditionalAccess/namedLocations/{self.IP_LOCATION['id']}")
+        self.assertEqual(calls[0].kwargs['data'], {
+            'isTrusted': True,
+            '@odata.type': '#microsoft.graph.ipNamedLocation',
+        })
+
+    @patch('c7n_azure.resources.entraid_named_locations.EntraIDNamedLocation.make_graph_request')
+    def test_entraid_named_location_update_country_location(self, mock_graph_request):
+        """The same action patches a country location with its own discriminator"""
+        mock_graph_request.side_effect = self._graph_side_effect([self.COUNTRY_LOCATION])
+
+        p = self.load_policy({
+            'name': 'exclude-unknown-countries',
+            'resource': 'azure.entraid-named-location',
+            'filters': [{'type': 'value',
+                         'key': 'includeUnknownCountriesAndRegions',
+                         'value': True}],
+            'actions': [{'type': 'update', 'properties': {
+                'includeUnknownCountriesAndRegions': False}}]
+        })
+        resources = p.run()
+
+        self.assertEqual(len(resources), 1)
+        calls = self._patch_calls(mock_graph_request)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            calls[0].args[0],
+            f"identity/conditionalAccess/namedLocations/{self.COUNTRY_LOCATION['id']}")
+        self.assertEqual(calls[0].kwargs['data'], {
+            'includeUnknownCountriesAndRegions': False,
+            '@odata.type': '#microsoft.graph.countryNamedLocation',
+        })
+
+    @patch('c7n_azure.resources.entraid_named_locations.EntraIDNamedLocation.make_graph_request')
+    def test_entraid_named_location_update_skips_subtype_mismatch(self, mock_graph_request):
+        """isTrusted does not exist on a country location, so it is not sent"""
+        mock_graph_request.side_effect = self._graph_side_effect(
+            [self.IP_LOCATION, self.COUNTRY_LOCATION])
+
+        p = self.load_policy({
+            'name': 'trust-everything',
+            'resource': 'azure.entraid-named-location',
+            'actions': [{'type': 'update', 'properties': {'isTrusted': True}}]
+        })
+        resources = p.run()
+
+        self.assertEqual(len(resources), 2)
+        calls = self._patch_calls(mock_graph_request)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(
+            calls[0].args[0],
+            f"identity/conditionalAccess/namedLocations/{self.IP_LOCATION['id']}")
+
+    @patch('c7n_azure.resources.entraid_named_locations.EntraIDNamedLocation.make_graph_request')
+    def test_entraid_named_location_update_skips_unknown_subtype(self, mock_graph_request):
+        """A record with no recognizable @odata.type is skipped, not patched"""
+        mock_graph_request.side_effect = self._graph_side_effect([])
+
+        p = self.load_policy({
+            'name': 'trust-unknown',
+            'resource': 'azure.entraid-named-location',
+            'actions': [{'type': 'update', 'properties': {'isTrusted': True}}]
+        })
+        action = p.resource_manager.actions[0]
+
+        # no id either: the skip paths must not raise on a malformed record
+        action.process([{'displayName': 'orphan'},
+                        {'@odata.type': '#microsoft.graph.torNamedLocation',
+                         'id': 'a7c2f4e1-0b93-4d5a-8e6f-1c2d3e4f5a6b'}])
+
+        self.assertEqual(self._patch_calls(mock_graph_request), [])
+
+    @patch('c7n_azure.resources.entraid_named_locations.EntraIDNamedLocation.make_graph_request')
+    def test_entraid_named_location_update_no_match_makes_no_call(self, mock_graph_request):
+        mock_graph_request.side_effect = self._graph_side_effect([self.IP_LOCATION])
+
+        p = self.load_policy({
+            'name': 'trust-nothing',
+            'resource': 'azure.entraid-named-location',
+            'filters': [{'type': 'value', 'key': 'isTrusted', 'value': True}],
+            'actions': [{'type': 'update', 'properties': {'isTrusted': True}}]
+        })
+        resources = p.run()
+
+        self.assertEqual(resources, [])
+        self.assertEqual(self._patch_calls(mock_graph_request), [])
+
+    @patch('c7n_azure.resources.entraid_named_locations.EntraIDNamedLocation.make_graph_request')
+    def test_entraid_named_location_update_reports_failures(self, mock_graph_request):
+        """A failed location does not stop the rest, and only it is reported"""
+        second = dict(self.IP_LOCATION, id='b1e2c3d4-5f6a-4b7c-8d9e-0f1a2b3c4d5e')
+
+        def side_effect(endpoint, method='GET', data=None):
+            if method == 'GET':
+                return {'value': [dict(self.IP_LOCATION), dict(second)]}
+            if endpoint.endswith(self.IP_LOCATION['id']):
+                raise requests.exceptions.HTTPError('403 Forbidden')
+            return None
+
+        mock_graph_request.side_effect = side_effect
+
+        p = self.load_policy({
+            'name': 'trust-both',
+            'resource': 'azure.entraid-named-location',
+            'actions': [{'type': 'update', 'properties': {'isTrusted': True}}]
+        })
+        action = p.resource_manager.actions[0]
+
+        with self.assertRaises(PolicyExecutionError) as caught:
+            action.process([dict(self.IP_LOCATION), dict(second)])
+
+        self.assertEqual(len(self._patch_calls(mock_graph_request)), 2)
+        self.assertIn(self.IP_LOCATION['id'], str(caught.exception))
+        self.assertNotIn(second['id'], str(caught.exception))
+
+    def test_entraid_named_location_update_no_content_response(self):
+        """A 204 from Graph is a success, not a JSON decode failure"""
+        p = self.load_policy({
+            'name': 'test-named-location-update-204',
+            'resource': 'azure.entraid-named-location',
+            'actions': [{'type': 'update', 'properties': {'isTrusted': True}}]
+        })
+        action = p.resource_manager.actions[0]
+
+        mock_session = Mock()
+        mock_token = Mock()
+        mock_token.token = 'fake-token'
+        mock_session.credentials.get_token.return_value = mock_token
+        mock_session._initialize_session.return_value = None
+
+        # A real Response, so .json() on the empty body would raise
+        response = requests.models.Response()
+        response.status_code = 204
+        response._content = b''
+
+        with patch.object(p.resource_manager, 'get_client',
+                          return_value=mock_session):
+            with patch('c7n_azure.graph_utils.requests.patch',
+                       return_value=response) as mock_patch:
+                action.process([dict(self.IP_LOCATION)])
+
+        args, kwargs = mock_patch.call_args
+        self.assertEqual(
+            args[0],
+            'https://graph.microsoft.com/v1.0/identity/conditionalAccess/'
+            f"namedLocations/{self.IP_LOCATION['id']}")
+        self.assertEqual(kwargs['json'], {
+            'isTrusted': True,
+            '@odata.type': '#microsoft.graph.ipNamedLocation',
+        })
 
 
 class EntraIDAuthorizationPolicyTest(BaseTest):
