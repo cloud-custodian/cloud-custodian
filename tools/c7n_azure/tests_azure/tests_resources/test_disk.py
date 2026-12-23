@@ -792,14 +792,19 @@ class DiskEncryptTest(BaseTest):
             'properties': {'diskState': state, **props},
         }
 
-    def _run(self, disks, des=None, subscription=DEFAULT_SUBSCRIPTION_ID):
-        """Run the action on ``disks`` against a fake client, and return the client."""
-        action = self._load_encrypt_policy().resource_manager.actions[0]
+    def _client(self, des=None):
+        """A fake compute client whose set lookup returns ``des``, or raises it."""
         client = MagicMock()
         if isinstance(des, Exception):
             client.disk_encryption_sets.get.side_effect = des
         else:
             client.disk_encryption_sets.get.return_value = des or self._des()
+        return client
+
+    def _run(self, disks, des=None, subscription=DEFAULT_SUBSCRIPTION_ID, client=None):
+        """Run the action on ``disks`` against a fake client, and return the client."""
+        action = self._load_encrypt_policy().resource_manager.actions[0]
+        client = client or self._client(des)
         session = MagicMock()
         session.get_subscription_id.return_value = subscription
         with patch.object(action.manager, 'get_client', return_value=client), \
@@ -937,18 +942,28 @@ class DiskEncryptTest(BaseTest):
         assert any("Skipping 2 disks" in line and other in line for line in logs.output)
 
     def test_encrypt_raises_when_the_set_does_not_exist(self):
+        client = self._client(ResourceNotFoundError('not found'))
+
         with pytest.raises(ResourceNotFoundError):
-            self._run([self._disk()], des=ResourceNotFoundError('not found'))
+            self._run([self._disk(), self._disk('cctest-disk-2')], client=client)
+
+        client.disks.begin_update.assert_not_called()
 
     def test_encrypt_raises_when_the_set_cant_be_read(self):
+        client = self._client(HttpResponseError('AuthorizationFailed'))
+
         with pytest.raises(HttpResponseError, match='AuthorizationFailed'):
-            self._run([self._disk()], des=HttpResponseError('AuthorizationFailed'))
+            self._run([self._disk(), self._disk('cctest-disk-2')], client=client)
+
+        client.disks.begin_update.assert_not_called()
 
     def test_encrypt_raises_on_a_confidential_vm_set(self):
-        des = self._des(encryption_type='ConfidentialVmEncryptedWithCustomerKey')
+        client = self._client(self._des(encryption_type='ConfidentialVmEncryptedWithCustomerKey'))
 
         with pytest.raises(PolicyExecutionError, match='ConfidentialVmEncryptedWithCustomerKey'):
-            self._run([self._disk()], des=des)
+            self._run([self._disk(), self._disk('cctest-disk-2')], client=client)
+
+        client.disks.begin_update.assert_not_called()
 
 
 # Polling stays on in playback so the recorded poll requests are replayed, which

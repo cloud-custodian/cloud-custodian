@@ -459,7 +459,7 @@ class AzureVCRBaseTest(VCRTestCase):
         if not any(
             segment in path
             for segment in ('operationsstatus/', 'operationstatuses/',
-                            'operationresults/', '/operations/')
+                            'operationresults/', '/operations/', '/diskoperations/')
         ):
             return value
 
