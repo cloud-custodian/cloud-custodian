@@ -224,7 +224,7 @@ class HasStatementFilter(polstmt_filter.HasStatementFilter):
             required_statements = format_string_values(list(self.data.get('statements', [])),
                                                        **self.get_std_format_args(email_identity))
 
-            for required_statement in required_statements:
+            for required_statement in list(required_statements):
                 for statement in statements:
                     found = 0
                     for key, value in required_statement.items():
