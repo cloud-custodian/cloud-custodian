@@ -1,0 +1,549 @@
+{
+    "version": 1,
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Compute/disks?api-version=2024-03-02",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:28 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 89C48B42382E4FD7BC7A435A2A1E8D1B Ref B: CH1AA2020610029 Ref C: 2026-12-23T17:27:29Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-length": [
+                        "3761"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-ms-original-request-ids": [
+                        "0fa34b4d-1618-4539-a4ab-cc996edd65b2",
+                        "abbedce1-b25b-43d7-90b7-fe6f821fac4f"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "value": [
+                            {
+                                "name": "cctest-encrypt-eastus-disk",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-eastus-disk",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "eastus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformKey"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.237518+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "57c20a1e-064d-45e9-8f9f-3456e0f850f8"
+                                }
+                            },
+                            {
+                                "name": "cctest-encrypt-disk",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-disk",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "southcentralus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithCustomerKey",
+                                        "diskEncryptionSetId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/diskEncryptionSets/cctest-des"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.0556625+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "2d16698c-37c3-41a5-8427-389f22da4df0"
+                                }
+                            },
+                            {
+                                "name": "cctest-encrypt-double-disk",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-double-disk",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "southcentralus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformKey"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.2237074+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "eabfb703-a7c9-44d4-bb4c-68c57e24749f"
+                                }
+                            },
+                            {
+                                "name": "cctest-encrypt-noaccess-a",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-noaccess-a",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "southcentralus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformKey"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.0870203+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "8bb5f803-de31-4da6-854f-76117f5378c6"
+                                }
+                            },
+                            {
+                                "name": "cctest-encrypt-noaccess-b",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-noaccess-b",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "southcentralus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformKey"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.1136332+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "b0fde681-b109-45c2-974e-1bfd895f89e9"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_disk-encrypt/providers/Microsoft.Compute/diskEncryptionSets/cctest-des-double?api-version=2024-03-02",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": ""
+                },
+                "headers": {
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:29 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 02A592CEB45A40F685F7902524DF59AF Ref B: CHI261140502052 Ref C: 2026-12-23T17:27:29Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-length": [
+                        "924"
+                    ],
+                    "x-ms-ratelimit-remaining-resource": [
+                        "Microsoft.Compute/LowCostGet3Min;14977,Microsoft.Compute/LowCostGet30Min;119977"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-des-double",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_disk-encrypt/providers/Microsoft.Compute/diskEncryptionSets/cctest-des-double",
+                        "type": "Microsoft.Compute/diskEncryptionSets",
+                        "location": "southcentralus",
+                        "identity": {
+                            "type": "SystemAssigned",
+                            "principalId": "a37f46e5-85b9-4dde-a2ab-7c0cebad22ed",
+                            "tenantId": "00000000-0000-0000-0000-000000000003"
+                        },
+                        "properties": {
+                            "activeKey": {
+                                "sourceVault": {
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_disk-encrypt/providers/Microsoft.KeyVault/vaults/cctestdes687121884889"
+                                },
+                                "keyUrl": "https://cctestdes687121884889.vault.azure.net/keys/cctest-des-key/3f4b5ae97222453ba650592125ddd497"
+                            },
+                            "encryptionType": "EncryptionAtRestWithPlatformAndCustomerKeys",
+                            "provisioningState": "Succeeded"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "PATCH",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-double-disk?api-version=2024-03-02",
+                "body": "mock_body",
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 202,
+                    "message": ""
+                },
+                "headers": {
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 99F543E8C48048779718E478EF6C7397 Ref B: CH1AA2020620029 Ref C: 2026-12-23T17:27:30Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-writes": [
+                        "2998"
+                    ],
+                    "content-length": [
+                        "775"
+                    ],
+                    "azure-asyncoperation": [
+                        "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Compute/locations/southcentralus/DiskOperations/400e62ab-117e-4ab8-b033-1b1cd6abdbb6?p=98acd7d6-03f6-45a6-b0f1-6a08d463d7b7&api-version=2024-03-02&t=639336436506631245&c=MIIHlDCCBnygAwIBAgIQCWg53sUz7UGsIsWByfsvPTANBgkqhkiG9w0BAQsFADA2MTQwMgYDVQQDEytDQ01FIEcxIFRMUyBSU0EgMjA0OCBTSEEyNTYgMjA0OSBFVVMyIENBIDAxMB4XDTI2MTIxNDIyMzkwNFoXDTI3MDMxMDA0MzkwNFowQDE-MDwGA1UEAxM1YXN5bmNvcGVyYXRpb25zaWduaW5nY2VydGlmaWNhdGUubWFuYWdlbWVudC5henVyZS5jb20wggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDc-qyDyLaFjgr4FrqGasSxqCVUpEFLvxu0YzIPmF4m0AJ-wGb6lQMgAPwXxtg0grrrSHvDuhQT81MBl7xPzQTGdxLAAvr6zA12bIF_33VnZLAkTbiyBd7pYQ67o-Sz8scAREtqP6msd8V9BCRVQWysqOduFoVyioIWZNpB5ba00Kvu0IoCm9F-8lQCtHGOu47808rfnxTmDxcMcODKSI9ppxY6ub9EoizaV85bOWrUgawzU84Iy8FZJ8XckM0xHhLUIzKViwMy4Ft-PjmPQ8dGNJshXmjyeA19KV2xAEI_KKnO2XgAjyZF-Hb-wtCQwgs0d02SW38ShvhUwz-1q--1AgMBAAGjggSSMIIEjjCBnQYDVR0gBIGVMIGSMAwGCisGAQQBgjd7AQEwZgYKKwYBBAGCN3sCAjBYMFYGCCsGAQUFBwICMEoeSAAzADMAZQAwADEAOQAyADEALQA0AGQANgA0AC0ANABmADgAYwAtAGEAMAA1ADUALQA1AGIAZABhAGYAZgBkADUAZQAzADMAZDAMBgorBgEEAYI3ewMCMAwGCisGAQQBgjd7BAIwDAYDVR0TAQH_BAIwADAdBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUHAwIwDgYDVR0PAQH_BAQDAgWgMB0GA1UdDgQWBBTNT6du_C751tmLcGB_P4w_1-oc3zAfBgNVHSMEGDAWgBT87D7bqnwfgh4FuKEG-UPnArMKuTCCAbIGA1UdHwSCAakwggGlMGmgZ6BlhmNodHRwOi8vcHJpbWFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvZWFzdHVzMi9jcmxzL2NjbWVlYXN0dXMycGtpL2NjbWVlYXN0dXMyaWNhMDEvNTgvY3VycmVudC5jcmwwa6BpoGeGZWh0dHA6Ly9zZWNvbmRhcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L2Vhc3R1czIvY3Jscy9jY21lZWFzdHVzMnBraS9jY21lZWFzdHVzMmljYTAxLzU4L2N1cnJlbnQuY3JsMFqgWKBWhlRodHRwOi8vY3JsLm1pY3Jvc29mdC5jb20vZWFzdHVzMi9jcmxzL2NjbWVlYXN0dXMycGtpL2NjbWVlYXN0dXMyaWNhMDEvNTgvY3VycmVudC5jcmwwb6BtoGuGaWh0dHA6Ly9jY21lZWFzdHVzMnBraS5lYXN0dXMyLnBraS5jb3JlLndpbmRvd3MubmV0L2NlcnRpZmljYXRlQXV0aG9yaXRpZXMvY2NtZWVhc3R1czJpY2EwMS81OC9jdXJyZW50LmNybDCCAbcGCCsGAQUFBwEBBIIBqTCCAaUwbAYIKwYBBQUHMAKGYGh0dHA6Ly9wcmltYXJ5LWNkbi5wa2kuY29yZS53aW5kb3dzLm5ldC9lYXN0dXMyL2NhY2VydHMvY2NtZWVhc3R1czJwa2kvY2NtZWVhc3R1czJpY2EwMS9jZXJ0LmNlcjBuBggrBgEFBQcwAoZiaHR0cDovL3NlY29uZGFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvZWFzdHVzMi9jYWNlcnRzL2NjbWVlYXN0dXMycGtpL2NjbWVlYXN0dXMyaWNhMDEvY2VydC5jZXIwXQYIKwYBBQUHMAKGUWh0dHA6Ly9jcmwubWljcm9zb2Z0LmNvbS9lYXN0dXMyL2NhY2VydHMvY2NtZWVhc3R1czJwa2kvY2NtZWVhc3R1czJpY2EwMS9jZXJ0LmNlcjBmBggrBgEFBQcwAoZaaHR0cDovL2NjbWVlYXN0dXMycGtpLmVhc3R1czIucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21lZWFzdHVzMmljYTAxMA0GCSqGSIb3DQEBCwUAA4IBAQCLNBSv_MBB9LEqMWeZSPSYhkqo8202g7pMGZ5KEZv7HEqAx5HfvxVqQmCY3AQ-UEOghf0svNNhsuVEWKRtyq8b84KNNGhkwpjpeQ2w8GE97Ai7PrS_bsSR0kTwD2ENisBbCJzhlzQ4Xf2cMPiMJuC8BkwE41xaFSEQX6M2as54u-WCdThHprTFubtozgofkzEmWw5yvbVB7wxfYFEbgd9sVH77ti4bSYEisxrayFukSW81rXVE5stVA2ICySicoJJbKp1PcHiQSBgxE8xfPXAHPmYB-p0McpwycVN41XUi_jWNbVTilNfTWr_6JUprdWzUfBs2_uDYDjnzY9hiP3Ga&s=fzBWgJUweppBcmXQ-5RRKdEYRUoqFmTAYXQXapd4FOPCpZde_rz1-YPoUR3FeXz9YxqlJCd7K-3nWGik9JCiU_-4lsOnEHNnxG96p_oH7OMRRRXqTezFEZpMgOuVPAieA95pZqdJV75MPByxy-Q7waX5S8o_p6xTv1RtmRpVK0mX6cO2G0jeQLY5HLMM4V612im_ou6TY8u8aLA4ujn9nyUG6dv10e7lf-r5RoZcEE7zBpv4zAHKXGBAYIqJ-K7tKe-yWdaD4s8lfb1ylqOFuhhR1ZPkI4iQyci4a4QeybdgSg8JsyAJupOJ9eKqsMvbKMXDS9PZPg-6N7CmMzyx9w&h=drwD9SpUa4-EyIG1KcvFymjTzMkFoZXQ4eyUtPIYbeE"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "location": [
+                        "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Compute/locations/southcentralus/DiskOperations/400e62ab-117e-4ab8-b033-1b1cd6abdbb6?p=98acd7d6-03f6-45a6-b0f1-6a08d463d7b7&monitor=true&api-version=2024-03-02&t=639336436506631245&c=MIIHlDCCBnygAwIBAgIQCWg53sUz7UGsIsWByfsvPTANBgkqhkiG9w0BAQsFADA2MTQwMgYDVQQDEytDQ01FIEcxIFRMUyBSU0EgMjA0OCBTSEEyNTYgMjA0OSBFVVMyIENBIDAxMB4XDTI2MTIxNDIyMzkwNFoXDTI3MDMxMDA0MzkwNFowQDE-MDwGA1UEAxM1YXN5bmNvcGVyYXRpb25zaWduaW5nY2VydGlmaWNhdGUubWFuYWdlbWVudC5henVyZS5jb20wggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDc-qyDyLaFjgr4FrqGasSxqCVUpEFLvxu0YzIPmF4m0AJ-wGb6lQMgAPwXxtg0grrrSHvDuhQT81MBl7xPzQTGdxLAAvr6zA12bIF_33VnZLAkTbiyBd7pYQ67o-Sz8scAREtqP6msd8V9BCRVQWysqOduFoVyioIWZNpB5ba00Kvu0IoCm9F-8lQCtHGOu47808rfnxTmDxcMcODKSI9ppxY6ub9EoizaV85bOWrUgawzU84Iy8FZJ8XckM0xHhLUIzKViwMy4Ft-PjmPQ8dGNJshXmjyeA19KV2xAEI_KKnO2XgAjyZF-Hb-wtCQwgs0d02SW38ShvhUwz-1q--1AgMBAAGjggSSMIIEjjCBnQYDVR0gBIGVMIGSMAwGCisGAQQBgjd7AQEwZgYKKwYBBAGCN3sCAjBYMFYGCCsGAQUFBwICMEoeSAAzADMAZQAwADEAOQAyADEALQA0AGQANgA0AC0ANABmADgAYwAtAGEAMAA1ADUALQA1AGIAZABhAGYAZgBkADUAZQAzADMAZDAMBgorBgEEAYI3ewMCMAwGCisGAQQBgjd7BAIwDAYDVR0TAQH_BAIwADAdBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUHAwIwDgYDVR0PAQH_BAQDAgWgMB0GA1UdDgQWBBTNT6du_C751tmLcGB_P4w_1-oc3zAfBgNVHSMEGDAWgBT87D7bqnwfgh4FuKEG-UPnArMKuTCCAbIGA1UdHwSCAakwggGlMGmgZ6BlhmNodHRwOi8vcHJpbWFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvZWFzdHVzMi9jcmxzL2NjbWVlYXN0dXMycGtpL2NjbWVlYXN0dXMyaWNhMDEvNTgvY3VycmVudC5jcmwwa6BpoGeGZWh0dHA6Ly9zZWNvbmRhcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L2Vhc3R1czIvY3Jscy9jY21lZWFzdHVzMnBraS9jY21lZWFzdHVzMmljYTAxLzU4L2N1cnJlbnQuY3JsMFqgWKBWhlRodHRwOi8vY3JsLm1pY3Jvc29mdC5jb20vZWFzdHVzMi9jcmxzL2NjbWVlYXN0dXMycGtpL2NjbWVlYXN0dXMyaWNhMDEvNTgvY3VycmVudC5jcmwwb6BtoGuGaWh0dHA6Ly9jY21lZWFzdHVzMnBraS5lYXN0dXMyLnBraS5jb3JlLndpbmRvd3MubmV0L2NlcnRpZmljYXRlQXV0aG9yaXRpZXMvY2NtZWVhc3R1czJpY2EwMS81OC9jdXJyZW50LmNybDCCAbcGCCsGAQUFBwEBBIIBqTCCAaUwbAYIKwYBBQUHMAKGYGh0dHA6Ly9wcmltYXJ5LWNkbi5wa2kuY29yZS53aW5kb3dzLm5ldC9lYXN0dXMyL2NhY2VydHMvY2NtZWVhc3R1czJwa2kvY2NtZWVhc3R1czJpY2EwMS9jZXJ0LmNlcjBuBggrBgEFBQcwAoZiaHR0cDovL3NlY29uZGFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvZWFzdHVzMi9jYWNlcnRzL2NjbWVlYXN0dXMycGtpL2NjbWVlYXN0dXMyaWNhMDEvY2VydC5jZXIwXQYIKwYBBQUHMAKGUWh0dHA6Ly9jcmwubWljcm9zb2Z0LmNvbS9lYXN0dXMyL2NhY2VydHMvY2NtZWVhc3R1czJwa2kvY2NtZWVhc3R1czJpY2EwMS9jZXJ0LmNlcjBmBggrBgEFBQcwAoZaaHR0cDovL2NjbWVlYXN0dXMycGtpLmVhc3R1czIucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21lZWFzdHVzMmljYTAxMA0GCSqGSIb3DQEBCwUAA4IBAQCLNBSv_MBB9LEqMWeZSPSYhkqo8202g7pMGZ5KEZv7HEqAx5HfvxVqQmCY3AQ-UEOghf0svNNhsuVEWKRtyq8b84KNNGhkwpjpeQ2w8GE97Ai7PrS_bsSR0kTwD2ENisBbCJzhlzQ4Xf2cMPiMJuC8BkwE41xaFSEQX6M2as54u-WCdThHprTFubtozgofkzEmWw5yvbVB7wxfYFEbgd9sVH77ti4bSYEisxrayFukSW81rXVE5stVA2ICySicoJJbKp1PcHiQSBgxE8xfPXAHPmYB-p0McpwycVN41XUi_jWNbVTilNfTWr_6JUprdWzUfBs2_uDYDjnzY9hiP3Ga&s=QM-QzE8BFOEcX6jGAa1610VLDoonlK6YiFZE847j00C9PTnMcp2cH8umUTFm5S7udBBpaj4TjZvN29YgkKfIrW9kBiGbBmdQYbiVOHbAG_YFdqMym30yg8wJP7U457IcLft9fxzMXB5tKbpeERJFe7d5OPPfkC1mKouXqsiK2PN3JFrYHrG9IFcnIK0JUDu9fsPJUjKE17V9ZpJWTvj8EG0fvWQPT729xmG-H7XrH24VAJ3kGpkNI7vVosvd9s8SmPuEeeXN_N0EpOVSZRl58QlhhVfFkJfCVk_uPq1vDmszlSdPD_7LD2gnLeKgglaluXAHXZLGLD92cCMriUGwDw&h=drwD9SpUa4-EyIG1KcvFymjTzMkFoZXQ4eyUtPIYbeE"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-writes": [
+                        "198"
+                    ],
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:30 GMT"
+                    ],
+                    "x-ms-ratelimit-remaining-resource": [
+                        "Microsoft.Compute/CreateUpdateDisks3Min;2996,Microsoft.Compute/CreateUpdateDisks30Min;24992"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-encrypt-double-disk",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-double-disk",
+                        "type": "Microsoft.Compute/disks",
+                        "location": "southcentralus",
+                        "sku": {
+                            "name": "Standard_LRS",
+                            "tier": "Standard"
+                        },
+                        "properties": {
+                            "creationData": {
+                                "createOption": "Empty"
+                            },
+                            "encryption": {
+                                "type": "EncryptionAtRestWithPlatformAndCustomerKeys",
+                                "diskEncryptionSetId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_disk-encrypt/providers/Microsoft.Compute/diskEncryptionSets/cctest-des-double"
+                            },
+                            "provisioningState": "Updating",
+                            "diskSizeBytes": 4294967296
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Compute/locations/southcentralus/DiskOperations/400e62ab-117e-4ab8-b033-1b1cd6abdbb6?p=98acd7d6-03f6-45a6-b0f1-6a08d463d7b7&api-version=2024-03-02&t=639336436506631245&c=MIIHlDCCBnygAwIBAgIQCWg53sUz7UGsIsWByfsvPTANBgkqhkiG9w0BAQsFADA2MTQwMgYDVQQDEytDQ01FIEcxIFRMUyBSU0EgMjA0OCBTSEEyNTYgMjA0OSBFVVMyIENBIDAxMB4XDTI2MTIxNDIyMzkwNFoXDTI3MDMxMDA0MzkwNFowQDE-MDwGA1UEAxM1YXN5bmNvcGVyYXRpb25zaWduaW5nY2VydGlmaWNhdGUubWFuYWdlbWVudC5henVyZS5jb20wggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDc-qyDyLaFjgr4FrqGasSxqCVUpEFLvxu0YzIPmF4m0AJ-wGb6lQMgAPwXxtg0grrrSHvDuhQT81MBl7xPzQTGdxLAAvr6zA12bIF_33VnZLAkTbiyBd7pYQ67o-Sz8scAREtqP6msd8V9BCRVQWysqOduFoVyioIWZNpB5ba00Kvu0IoCm9F-8lQCtHGOu47808rfnxTmDxcMcODKSI9ppxY6ub9EoizaV85bOWrUgawzU84Iy8FZJ8XckM0xHhLUIzKViwMy4Ft-PjmPQ8dGNJshXmjyeA19KV2xAEI_KKnO2XgAjyZF-Hb-wtCQwgs0d02SW38ShvhUwz-1q--1AgMBAAGjggSSMIIEjjCBnQYDVR0gBIGVMIGSMAwGCisGAQQBgjd7AQEwZgYKKwYBBAGCN3sCAjBYMFYGCCsGAQUFBwICMEoeSAAzADMAZQAwADEAOQAyADEALQA0AGQANgA0AC0ANABmADgAYwAtAGEAMAA1ADUALQA1AGIAZABhAGYAZgBkADUAZQAzADMAZDAMBgorBgEEAYI3ewMCMAwGCisGAQQBgjd7BAIwDAYDVR0TAQH_BAIwADAdBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUHAwIwDgYDVR0PAQH_BAQDAgWgMB0GA1UdDgQWBBTNT6du_C751tmLcGB_P4w_1-oc3zAfBgNVHSMEGDAWgBT87D7bqnwfgh4FuKEG-UPnArMKuTCCAbIGA1UdHwSCAakwggGlMGmgZ6BlhmNodHRwOi8vcHJpbWFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvZWFzdHVzMi9jcmxzL2NjbWVlYXN0dXMycGtpL2NjbWVlYXN0dXMyaWNhMDEvNTgvY3VycmVudC5jcmwwa6BpoGeGZWh0dHA6Ly9zZWNvbmRhcnktY2RuLnBraS5jb3JlLndpbmRvd3MubmV0L2Vhc3R1czIvY3Jscy9jY21lZWFzdHVzMnBraS9jY21lZWFzdHVzMmljYTAxLzU4L2N1cnJlbnQuY3JsMFqgWKBWhlRodHRwOi8vY3JsLm1pY3Jvc29mdC5jb20vZWFzdHVzMi9jcmxzL2NjbWVlYXN0dXMycGtpL2NjbWVlYXN0dXMyaWNhMDEvNTgvY3VycmVudC5jcmwwb6BtoGuGaWh0dHA6Ly9jY21lZWFzdHVzMnBraS5lYXN0dXMyLnBraS5jb3JlLndpbmRvd3MubmV0L2NlcnRpZmljYXRlQXV0aG9yaXRpZXMvY2NtZWVhc3R1czJpY2EwMS81OC9jdXJyZW50LmNybDCCAbcGCCsGAQUFBwEBBIIBqTCCAaUwbAYIKwYBBQUHMAKGYGh0dHA6Ly9wcmltYXJ5LWNkbi5wa2kuY29yZS53aW5kb3dzLm5ldC9lYXN0dXMyL2NhY2VydHMvY2NtZWVhc3R1czJwa2kvY2NtZWVhc3R1czJpY2EwMS9jZXJ0LmNlcjBuBggrBgEFBQcwAoZiaHR0cDovL3NlY29uZGFyeS1jZG4ucGtpLmNvcmUud2luZG93cy5uZXQvZWFzdHVzMi9jYWNlcnRzL2NjbWVlYXN0dXMycGtpL2NjbWVlYXN0dXMyaWNhMDEvY2VydC5jZXIwXQYIKwYBBQUHMAKGUWh0dHA6Ly9jcmwubWljcm9zb2Z0LmNvbS9lYXN0dXMyL2NhY2VydHMvY2NtZWVhc3R1czJwa2kvY2NtZWVhc3R1czJpY2EwMS9jZXJ0LmNlcjBmBggrBgEFBQcwAoZaaHR0cDovL2NjbWVlYXN0dXMycGtpLmVhc3R1czIucGtpLmNvcmUud2luZG93cy5uZXQvY2VydGlmaWNhdGVBdXRob3JpdGllcy9jY21lZWFzdHVzMmljYTAxMA0GCSqGSIb3DQEBCwUAA4IBAQCLNBSv_MBB9LEqMWeZSPSYhkqo8202g7pMGZ5KEZv7HEqAx5HfvxVqQmCY3AQ-UEOghf0svNNhsuVEWKRtyq8b84KNNGhkwpjpeQ2w8GE97Ai7PrS_bsSR0kTwD2ENisBbCJzhlzQ4Xf2cMPiMJuC8BkwE41xaFSEQX6M2as54u-WCdThHprTFubtozgofkzEmWw5yvbVB7wxfYFEbgd9sVH77ti4bSYEisxrayFukSW81rXVE5stVA2ICySicoJJbKp1PcHiQSBgxE8xfPXAHPmYB-p0McpwycVN41XUi_jWNbVTilNfTWr_6JUprdWzUfBs2_uDYDjnzY9hiP3Ga&s=fzBWgJUweppBcmXQ-5RRKdEYRUoqFmTAYXQXapd4FOPCpZde_rz1-YPoUR3FeXz9YxqlJCd7K-3nWGik9JCiU_-4lsOnEHNnxG96p_oH7OMRRRXqTezFEZpMgOuVPAieA95pZqdJV75MPByxy-Q7waX5S8o_p6xTv1RtmRpVK0mX6cO2G0jeQLY5HLMM4V612im_ou6TY8u8aLA4ujn9nyUG6dv10e7lf-r5RoZcEE7zBpv4zAHKXGBAYIqJ-K7tKe-yWdaD4s8lfb1ylqOFuhhR1ZPkI4iQyci4a4QeybdgSg8JsyAJupOJ9eKqsMvbKMXDS9PZPg-6N7CmMzyx9w&h=drwD9SpUa4-EyIG1KcvFymjTzMkFoZXQ4eyUtPIYbeE",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": ""
+                },
+                "headers": {
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:30 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 418EE04354B9403BAEE7CE0F9A88054E Ref B: CHI261140509060 Ref C: 2026-12-23T17:27:30Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-length": [
+                        "1309"
+                    ],
+                    "x-ms-ratelimit-remaining-resource": [
+                        "Microsoft.Compute/GetOperation3Min;49989,Microsoft.Compute/GetOperation30Min;399977"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "startTime": "2026-12-23T17:27:30.1137618+00:00",
+                        "endTime": "2026-12-23T17:27:30.8492558+00:00",
+                        "status": "Succeeded",
+                        "properties": {
+                            "output": {
+                                "name": "cctest-encrypt-double-disk",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-double-disk",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "southcentralus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformAndCustomerKeys",
+                                        "diskEncryptionSetId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/diskEncryptionSets/cctest-des-double"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.2237074+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "eabfb703-a7c9-44d4-bb4c-68c57e24749f"
+                                }
+                            }
+                        },
+                        "name": "400e62ab-117e-4ab8-b033-1b1cd6abdbb6"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-double-disk?api-version=2024-03-02",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": ""
+                },
+                "headers": {
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:31 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: DE34A3546DB242D69E00F039EB5DC244 Ref B: CHI261140511062 Ref C: 2026-12-23T17:27:31Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-length": [
+                        "1084"
+                    ],
+                    "x-ms-ratelimit-remaining-resource": [
+                        "Microsoft.Compute/LowCostGet3Min;14982,Microsoft.Compute/LowCostGet30Min;119974"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-encrypt-double-disk",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-double-disk",
+                        "type": "Microsoft.Compute/disks",
+                        "location": "southcentralus",
+                        "sku": {
+                            "name": "Standard_LRS",
+                            "tier": "Standard"
+                        },
+                        "properties": {
+                            "creationData": {
+                                "createOption": "Empty"
+                            },
+                            "diskSizeGB": 4,
+                            "diskIOPSReadWrite": 500,
+                            "diskMBpsReadWrite": 60,
+                            "encryption": {
+                                "type": "EncryptionAtRestWithPlatformAndCustomerKeys",
+                                "diskEncryptionSetId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/diskEncryptionSets/cctest-des-double"
+                            },
+                            "networkAccessPolicy": "AllowAll",
+                            "publicNetworkAccess": "Enabled",
+                            "timeCreated": "2026-12-23T17:24:52.2237074+00:00",
+                            "provisioningState": "Succeeded",
+                            "diskState": "Unattached",
+                            "diskSizeBytes": 4294967296,
+                            "uniqueId": "eabfb703-a7c9-44d4-bb4c-68c57e24749f"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_disk-encrypt/providers/Microsoft.Compute/disks/cctest-encrypt-double-disk?api-version=2024-03-02",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": ""
+                },
+                "headers": {
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:31 GMT"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 0F1353B0D1C84D52B2E39EA9191795F0 Ref B: CHI261140505060 Ref C: 2026-12-23T17:27:31Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-length": [
+                        "1084"
+                    ],
+                    "x-ms-ratelimit-remaining-resource": [
+                        "Microsoft.Compute/LowCostGet3Min;14980,Microsoft.Compute/LowCostGet30Min;119972"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-encrypt-double-disk",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_disk-encrypt/providers/Microsoft.Compute/disks/cctest-encrypt-double-disk",
+                        "type": "Microsoft.Compute/disks",
+                        "location": "southcentralus",
+                        "sku": {
+                            "name": "Standard_LRS",
+                            "tier": "Standard"
+                        },
+                        "properties": {
+                            "creationData": {
+                                "createOption": "Empty"
+                            },
+                            "diskSizeGB": 4,
+                            "diskIOPSReadWrite": 500,
+                            "diskMBpsReadWrite": 60,
+                            "encryption": {
+                                "type": "EncryptionAtRestWithPlatformAndCustomerKeys",
+                                "diskEncryptionSetId": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/diskEncryptionSets/cctest-des-double"
+                            },
+                            "networkAccessPolicy": "AllowAll",
+                            "publicNetworkAccess": "Enabled",
+                            "timeCreated": "2026-12-23T17:24:52.2237074+00:00",
+                            "provisioningState": "Succeeded",
+                            "diskState": "Unattached",
+                            "diskSizeBytes": 4294967296,
+                            "uniqueId": "eabfb703-a7c9-44d4-bb4c-68c57e24749f"
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}

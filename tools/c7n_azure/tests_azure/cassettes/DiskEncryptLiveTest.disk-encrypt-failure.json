@@ -1,0 +1,357 @@
+{
+    "version": 1,
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Compute/disks?api-version=2024-03-02",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-ms-original-request-ids": [
+                        "d87821bb-ae39-4958-961d-b6e7145f1c5b",
+                        "15349f1a-316b-4278-ab9f-ddbfd44e7bb8"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 05DC40E01FB143E9BAA8D94BE7A6D564 Ref B: CHI261140510052 Ref C: 2026-12-23T17:27:14Z"
+                    ],
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:14 GMT"
+                    ],
+                    "content-length": [
+                        "3594"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "value": [
+                            {
+                                "name": "cctest-encrypt-eastus-disk",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-eastus-disk",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "eastus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformKey"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.237518+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "57c20a1e-064d-45e9-8f9f-3456e0f850f8"
+                                }
+                            },
+                            {
+                                "name": "cctest-encrypt-disk",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-disk",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "southcentralus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformKey"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.0556625+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "2d16698c-37c3-41a5-8427-389f22da4df0"
+                                }
+                            },
+                            {
+                                "name": "cctest-encrypt-double-disk",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-double-disk",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "southcentralus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformKey"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.2237074+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "eabfb703-a7c9-44d4-bb4c-68c57e24749f"
+                                }
+                            },
+                            {
+                                "name": "cctest-encrypt-noaccess-a",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-noaccess-a",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "southcentralus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformKey"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.0870203+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "8bb5f803-de31-4da6-854f-76117f5378c6"
+                                }
+                            },
+                            {
+                                "name": "cctest-encrypt-noaccess-b",
+                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-noaccess-b",
+                                "type": "Microsoft.Compute/disks",
+                                "location": "southcentralus",
+                                "sku": {
+                                    "name": "Standard_LRS",
+                                    "tier": "Standard"
+                                },
+                                "properties": {
+                                    "creationData": {
+                                        "createOption": "Empty"
+                                    },
+                                    "diskSizeGB": 4,
+                                    "diskIOPSReadWrite": 500,
+                                    "diskMBpsReadWrite": 60,
+                                    "encryption": {
+                                        "type": "EncryptionAtRestWithPlatformKey"
+                                    },
+                                    "networkAccessPolicy": "AllowAll",
+                                    "publicNetworkAccess": "Enabled",
+                                    "timeCreated": "2026-12-23T17:24:52.1136332+00:00",
+                                    "provisioningState": "Succeeded",
+                                    "diskState": "Unattached",
+                                    "diskSizeBytes": 4294967296,
+                                    "uniqueId": "b0fde681-b109-45c2-974e-1bfd895f89e9"
+                                }
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_disk-encrypt/providers/Microsoft.Compute/diskEncryptionSets/cctest-des-noaccess?api-version=2024-03-02",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": ""
+                },
+                "headers": {
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-ms-ratelimit-remaining-resource": [
+                        "Microsoft.Compute/LowCostGet3Min;14982,Microsoft.Compute/LowCostGet30Min;119982"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 077C694DFC8E4B98925BDF4674AF1D45 Ref B: CH1AA2030814052 Ref C: 2026-12-23T17:27:14Z"
+                    ],
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:14 GMT"
+                    ],
+                    "content-length": [
+                        "916"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-des-noaccess",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_disk-encrypt/providers/Microsoft.Compute/diskEncryptionSets/cctest-des-noaccess",
+                        "type": "Microsoft.Compute/diskEncryptionSets",
+                        "location": "southcentralus",
+                        "identity": {
+                            "type": "SystemAssigned",
+                            "principalId": "c6e322a6-6128-4064-baf8-d7faea4a8607",
+                            "tenantId": "00000000-0000-0000-0000-000000000003"
+                        },
+                        "properties": {
+                            "activeKey": {
+                                "sourceVault": {
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_disk-encrypt/providers/Microsoft.KeyVault/vaults/cctestdes687121884889"
+                                },
+                                "keyUrl": "https://cctestdes687121884889.vault.azure.net/keys/cctest-des-key/3f4b5ae97222453ba650592125ddd497"
+                            },
+                            "encryptionType": "EncryptionAtRestWithCustomerKey",
+                            "provisioningState": "Succeeded"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "PATCH",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-noaccess-a?api-version=2024-03-02",
+                "body": "mock_body",
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 400,
+                    "message": ""
+                },
+                "headers": {
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-writes": [
+                        "2999"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-ms-ratelimit-remaining-resource": [
+                        "Microsoft.Compute/CreateUpdateDisks3Min;2995,Microsoft.Compute/CreateUpdateDisks30Min;24995"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 9BDBDEE66175440F85D1FCCD9EE6B542 Ref B: CH1AA2020610039 Ref C: 2026-12-23T17:27:14Z"
+                    ],
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:15 GMT"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-writes": [
+                        "199"
+                    ],
+                    "content-length": [
+                        "415"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "error": {
+                            "code": "KeyVaultAccessForbidden",
+                            "message": "Unable to access key vault resource 'https://cctestdes687121884889.vault.azure.net/keys/cctest-des-key/3f4b5ae97222453ba650592125ddd497' to enable encryption at rest. Please grant get, wrap and unwrap key permissions to disk encryption set 'cctest-des-noaccess'. Please visit https://aka.ms/keyvaultaccessssecmk for more information."
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "PATCH",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_DISK-ENCRYPT/providers/Microsoft.Compute/disks/cctest-encrypt-noaccess-b?api-version=2024-03-02",
+                "body": "mock_body",
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 400,
+                    "message": ""
+                },
+                "headers": {
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-writes": [
+                        "2999"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "x-ms-ratelimit-remaining-resource": [
+                        "Microsoft.Compute/CreateUpdateDisks3Min;2994,Microsoft.Compute/CreateUpdateDisks30Min;24994"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: E01F79ECFCBD475BA61FD2BAD787E410 Ref B: CHI261140504036 Ref C: 2026-12-23T17:27:16Z"
+                    ],
+                    "date": [
+                        "Wed, 23 Dec 2026 17:27:16 GMT"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-writes": [
+                        "199"
+                    ],
+                    "content-length": [
+                        "415"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "error": {
+                            "code": "KeyVaultAccessForbidden",
+                            "message": "Unable to access key vault resource 'https://cctestdes687121884889.vault.azure.net/keys/cctest-des-key/3f4b5ae97222453ba650592125ddd497' to enable encryption at rest. Please grant get, wrap and unwrap key permissions to disk encryption set 'cctest-des-noaccess'. Please visit https://aka.ms/keyvaultaccessssecmk for more information."
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}
