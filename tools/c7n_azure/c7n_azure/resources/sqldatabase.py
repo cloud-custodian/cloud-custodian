@@ -703,3 +703,174 @@ class Resize(AzureBaseAction):
 class SqlDatabaseDataEncryptionFilter(TransparentDataEncryptionFilter):
 
     schema = type_schema('data-encryption', rinherit=TransparentDataEncryptionFilter.schema)
+
+
+@SqlDatabase.filter_registry.register('geo-replica')
+class GeoReplicaFilter(Filter):
+    """
+    Filter SQL databases that participate in active geo-replication or failover groups.
+
+    Uses ``properties.secondaryType`` (``Geo``, ``Named``, ``Standby``) from the database
+    payload together with failover-group membership and ``replicationRole`` from
+    ``failover_groups.list_by_server`` (queried once per unique parent SQL server) and
+    ``properties.failoverGroupId``.
+
+    Matched failover-group members are annotated with ``c7n:FailoverGroups`` (matching
+    ``azure.sql-server``'s ``failover-group`` filter). The ``master`` system database is
+    always excluded.
+
+    .. note::
+
+        Standalone active geo-replication primaries that are not in a failover group do
+        not set ``secondaryType`` or ``failoverGroupId`` and are not returned by
+        ``failover_groups.list_by_server``.
+
+    References:
+
+    - https://learn.microsoft.com/en-us/rest/api/sql/databases/list-by-server
+    - https://learn.microsoft.com/en-us/rest/api/sql/failover-groups/list-by-server
+    - https://learn.microsoft.com/en-us/azure/azure-sql/database/active-geo-replication-overview
+    - https://learn.microsoft.com/en-us/azure/azure-sql/database/failover-group-sql-db
+
+    :example:
+
+    Exclude geo-replicas and failover-group members before resizing databases
+
+    .. code-block:: yaml
+
+        policies:
+          - name: resize-standalone-sql-databases
+            resource: azure.sql-database
+            filters:
+              - not:
+                  - type: geo-replica
+            actions:
+              - type: resize
+                tier: Standard
+                capacity: 20
+
+    :example:
+
+    Find disaster-recovery secondaries (excluding Hyperscale named replicas)
+
+    .. code-block:: yaml
+
+        policies:
+          - name: sql-database-dr-secondaries
+            resource: azure.sql-database
+            filters:
+              - type: geo-replica
+                role: secondary
+                secondary-types:
+                  - Geo
+                  - Standby
+
+    """
+
+    SECONDARY_TYPES = ('Geo', 'Named', 'Standby')
+
+    schema = type_schema(
+        'geo-replica',
+        **{
+            'role': {'enum': ['any', 'primary', 'secondary']},
+            'secondary-types': {
+                'type': 'array',
+                'items': {'enum': list(SECONDARY_TYPES)},
+            },
+        },
+    )
+
+    log = logging.getLogger('custodian.azure.sqldatabase.geo-replica-filter')
+
+    def __init__(self, data, manager=None):
+        super(GeoReplicaFilter, self).__init__(data, manager)
+        self.role = self.data.get('role', 'any')
+        self.secondary_types = {
+            t.lower() for t in self.data.get('secondary-types', self.SECONDARY_TYPES)
+        }
+
+    def process(self, resources, event=None):
+        candidates = [
+            r for r in resources
+            if not StringUtils.equal(r.get('name'), 'master')
+        ]
+        if not candidates:
+            return []
+
+        servers = {}
+        for resource in candidates:
+            parent_id = resource[ChildTypeInfo.parent_key]
+            server_key = parent_id.lower()
+            if server_key not in servers:
+                servers[server_key] = (
+                    resource['resourceGroup'],
+                    ResourceIdParser.get_resource_name(parent_id),
+                )
+
+        fetched, exceptions = ThreadHelper.execute_in_parallel(
+            resources=list(servers.items()),
+            event=event,
+            execution_method=self._fetch_failover_groups,
+            executor_factory=self.executor_factory,
+            log=self.log,
+        )
+        if exceptions:
+            raise exceptions[0]
+
+        failover_groups_by_server = dict(fetched)
+        matched = []
+        for resource in candidates:
+            properties = resource.get('properties') or {}
+            raw_secondary_type = properties.get('secondaryType') or ''
+            is_secondary_type = raw_secondary_type.lower() in self.secondary_types
+            db_id = (resource.get('id') or '').lower()
+            db_fg_id = (properties.get('failoverGroupId') or '').lower()
+
+            server_key = resource[ChildTypeInfo.parent_key].lower()
+            matched_groups = []
+            for fg in failover_groups_by_server.get(server_key, []):
+                fg_id = (fg.get('id') or '').lower()
+                fg_dbs = {
+                    d.lower() for d in ((fg.get('properties') or {}).get('databases') or [])
+                }
+                if (db_id and db_id in fg_dbs) or (db_fg_id and fg_id == db_fg_id):
+                    matched_groups.append(fg)
+
+            if matched_groups:
+                resource['c7n:FailoverGroups'] = matched_groups
+
+            if self._matches(
+                is_secondary_type=is_secondary_type,
+                has_any_secondary_type=bool(raw_secondary_type),
+                matched_groups=matched_groups,
+                has_failover_group_id=bool(db_fg_id),
+            ):
+                matched.append(resource)
+
+        return matched
+
+    def _fetch_failover_groups(self, server_items, event=None):
+        client = self.manager.get_client()
+        results = []
+        for server_key, (resource_group_name, server_name) in server_items:
+            groups = client.failover_groups.list_by_server(
+                resource_group_name=resource_group_name,
+                server_name=server_name,
+            )
+            results.append((server_key, [g.serialize(True) for g in groups]))
+        return results
+
+    def _matches(self, is_secondary_type, has_any_secondary_type, matched_groups,
+                 has_failover_group_id):
+        if self.role == 'any':
+            return is_secondary_type or bool(matched_groups) or has_failover_group_id
+
+        fg_roles = {
+            ((fg.get('properties') or {}).get('replicationRole') or '').lower()
+            for fg in matched_groups
+        }
+        if self.role == 'secondary':
+            return is_secondary_type or 'secondary' in fg_roles
+
+        # self.role == 'primary': any database with secondaryType is never a primary.
+        return not has_any_secondary_type and 'primary' in fg_roles

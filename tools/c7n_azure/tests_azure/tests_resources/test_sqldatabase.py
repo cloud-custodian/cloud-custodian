@@ -1,7 +1,9 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+from azure.core.exceptions import HttpResponseError
 from azure.mgmt.sql.models import (
     DatabaseUpdate,
+    FailoverGroup,
     Sku,
     BackupShortTermRetentionPolicy,
 )
@@ -9,10 +11,11 @@ from ..azure_common import BaseTest, arm_template, cassette_name, requires_arm_p
 from c7n_azure.resources.sqldatabase import (
     BackupRetentionPolicyHelper,
     ShortTermBackupRetentionPolicyAction,
+    SqlDatabase,
 )
 from c7n_azure.session import Session
 from c7n_azure.utils import ResourceIdParser
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from c7n.exceptions import PolicyValidationError
 from c7n.utils import local_session
@@ -591,3 +594,321 @@ class SqlDatabaseDataEncryptionFilterTest(BaseTest):
         self.assertEqual(1, len(resources))
         self.assertEqual('9958f24e-907d-4b98-8b89-a8ac1d748225',
                          resources[0]['properties']['databaseId'])
+
+
+class SqlDatabaseGeoReplicaFilterTest(BaseTest):
+
+    SUBSCRIPTION_ID = '00000000-0000-0000-0000-000000000000'
+
+    @classmethod
+    def _server_id(cls, rg, server):
+        return (
+            f'/subscriptions/{cls.SUBSCRIPTION_ID}/resourceGroups/{rg}'
+            f'/providers/Microsoft.Sql/servers/{server}'
+        )
+
+    @classmethod
+    def _database(cls, rg, server, name, secondary_type=None, failover_group_id=None,
+                  max_size_bytes=2147483648):
+        server_id = cls._server_id(rg, server)
+        props = {'maxSizeBytes': max_size_bytes}
+        if secondary_type is not None:
+            props['secondaryType'] = secondary_type
+        if failover_group_id is not None:
+            props['failoverGroupId'] = failover_group_id
+        return {
+            'id': f'{server_id}/databases/{name}',
+            'name': name,
+            'resourceGroup': rg,
+            'c7n:parent-id': server_id,
+            'properties': props,
+        }
+
+    @classmethod
+    def _failover_group(cls, rg, server, name, role, database_ids):
+        server_id = cls._server_id(rg, server)
+        return FailoverGroup.deserialize({
+            'id': f'{server_id}/failoverGroups/{name}',
+            'name': name,
+            'type': 'Microsoft.Sql/servers/failoverGroups',
+            'properties': {
+                'replicationRole': role,
+                'replicationState': 'CATCH_UP',
+                'databases': list(database_ids),
+            },
+        })
+
+    def _run_filter(self, databases, failover_groups_by_server, filter_spec=None, actions=None):
+        client = MagicMock()
+        client.failover_groups.list_by_server.side_effect = (
+            lambda resource_group_name, server_name: failover_groups_by_server.get(
+                (resource_group_name.lower(), server_name.lower()), []
+            )
+        )
+        policy_data = {
+            'name': 'test-sql-database-geo-replica',
+            'resource': 'azure.sql-database',
+            'filters': [filter_spec if filter_spec is not None else {'type': 'geo-replica'}],
+        }
+        if actions is not None:
+            policy_data['actions'] = actions
+
+        with self.sign_out_patch(), \
+                patch.object(SqlDatabase, 'get_client', return_value=client):
+            policy = self.load_policy(policy_data, validate=True)
+            with patch.object(policy.resource_manager.source, 'get_resources',
+                              return_value=databases), \
+                    patch.object(policy.resource_manager, 'augment', side_effect=lambda r: r):
+                results = policy.run()
+        return results, client
+
+    def test_schema_validation(self):
+        valid_filters = [
+            {'type': 'geo-replica'},
+            {'type': 'geo-replica', 'role': 'any'},
+            {'type': 'geo-replica', 'role': 'primary'},
+            {'type': 'geo-replica', 'role': 'secondary'},
+            {'type': 'geo-replica', 'role': 'secondary', 'secondary-types': ['Geo', 'Standby']},
+            {'type': 'geo-replica', 'secondary-types': []},
+        ]
+        with self.sign_out_patch():
+            for spec in valid_filters:
+                p = self.load_policy({
+                    'name': 'validate-geo-replica',
+                    'resource': 'azure.sql-database',
+                    'filters': [spec],
+                }, validate=True)
+                self.assertTrue(p)
+
+            for invalid_spec in [
+                {'type': 'geo-replica', 'role': 'replica'},
+                {'type': 'geo-replica', 'secondary-types': ['ReadOnly']},
+            ]:
+                with self.assertRaises(PolicyValidationError):
+                    self.load_policy({
+                        'name': 'validate-geo-replica-invalid',
+                        'resource': 'azure.sql-database',
+                        'filters': [invalid_spec],
+                    }, validate=True)
+
+    def test_empty_and_master_only_skip_failover_group_lookup(self):
+        results, client = self._run_filter([], {})
+        self.assertEqual([], results)
+        client.failover_groups.list_by_server.assert_not_called()
+
+        master = self._database('rg1', 'srv1', 'master')
+        results, client = self._run_filter([master], {})
+        self.assertEqual([], results)
+        client.failover_groups.list_by_server.assert_not_called()
+
+    def test_role_matching_and_server_deduplication(self):
+        standalone = self._database('rg1', 'srv-primary', 'standalone-db')
+        fg_primary = self._database('rg1', 'srv-primary', 'fg-db')
+        geo_secondary = self._database('rg1', 'srv-primary', 'geo-sec', secondary_type='Geo')
+        named_replica = self._database('rg1', 'srv-primary', 'named-rep', secondary_type='Named')
+        standby_sec = self._database('rg1', 'srv-primary', 'standby-sec', secondary_type='Standby')
+        fg_secondary_no_type = self._database('rg2', 'srv-secondary', 'fg-db')
+        master = self._database('rg1', 'srv-primary', 'master')
+
+        fg_by_server = {
+            ('rg1', 'srv-primary'): [
+                self._failover_group('rg1', 'srv-primary', 'fg1', 'Primary', [fg_primary['id']]),
+            ],
+            ('rg2', 'srv-secondary'): [
+                self._failover_group(
+                    'rg2', 'srv-secondary', 'fg1', 'Secondary', [fg_secondary_no_type['id']]
+                ),
+            ],
+        }
+        databases = [
+            standalone, fg_primary, geo_secondary, named_replica,
+            standby_sec, fg_secondary_no_type, master,
+        ]
+
+        # role: any (default) matches all failover-group members and secondaryType replicas.
+        matched_any, client = self._run_filter(databases, fg_by_server)
+        self.assertEqual(
+            {'fg-db', 'geo-sec', 'named-rep', 'standby-sec'},
+            {r['name'] for r in matched_any},
+        )
+        self.assertEqual(5, len(matched_any))
+        # Failover groups are fetched once per unique parent server (not per database).
+        self.assertEqual(2, client.failover_groups.list_by_server.call_count)
+
+        # Primary and secondary failover-group members are annotated with c7n:FailoverGroups.
+        fg_primary_res = next(r for r in matched_any if r['id'] == fg_primary['id'])
+        fg_secondary_res = next(r for r in matched_any if r['id'] == fg_secondary_no_type['id'])
+        self.assertEqual('fg1', fg_primary_res['c7n:FailoverGroups'][0]['name'])
+        self.assertEqual('Primary',
+                         fg_primary_res['c7n:FailoverGroups'][0]['properties']['replicationRole'])
+        self.assertEqual('Secondary',
+                         fg_secondary_res['c7n:FailoverGroups'][0]['properties']['replicationRole'])
+        # Unrelated secondary on the same server does not inherit the server's failover group.
+        geo_res = next(r for r in matched_any if r['id'] == geo_secondary['id'])
+        self.assertNotIn('c7n:FailoverGroups', geo_res)
+
+        # role: secondary excludes standalone DB and failover-group primary.
+        matched_sec, _ = self._run_filter(
+            [self._database('rg1', 'srv-primary', 'standalone-db'),
+             self._database('rg1', 'srv-primary', 'fg-db'),
+             self._database('rg1', 'srv-primary', 'geo-sec', secondary_type='Geo'),
+             self._database('rg1', 'srv-primary', 'named-rep', secondary_type='Named'),
+             self._database('rg1', 'srv-primary', 'standby-sec', secondary_type='Standby'),
+             self._database('rg2', 'srv-secondary', 'fg-db')],
+            fg_by_server,
+            {'type': 'geo-replica', 'role': 'secondary'},
+        )
+        self.assertEqual(
+            {geo_secondary['id'], named_replica['id'], standby_sec['id'],
+             fg_secondary_no_type['id']},
+            {r['id'] for r in matched_sec},
+        )
+
+        # role: primary matches only failover-group primary (not secondaries).
+        matched_pri, _ = self._run_filter(
+            [self._database('rg1', 'srv-primary', 'standalone-db'),
+             self._database('rg1', 'srv-primary', 'fg-db'),
+             self._database('rg1', 'srv-primary', 'geo-sec', secondary_type='Geo'),
+             self._database('rg2', 'srv-secondary', 'fg-db')],
+            fg_by_server,
+            {'type': 'geo-replica', 'role': 'primary'},
+        )
+        self.assertEqual([fg_primary['id']], [r['id'] for r in matched_pri])
+
+    def test_secondary_types_filtering_and_primary_exclusion(self):
+        named_with_fg = self._database(
+            'rg1', 'srv1', 'named-fg', secondary_type='Named'
+        )
+        geo_sec = self._database('rg1', 'srv1', 'geo-sec', secondary_type='Geo')
+        standby_sec = self._database('rg1', 'srv1', 'standby-sec', secondary_type='Standby')
+        fg_by_server = {
+            ('rg1', 'srv1'): [
+                self._failover_group('rg1', 'srv1', 'fg1', 'Primary', [named_with_fg['id']]),
+            ],
+        }
+
+        matched, _ = self._run_filter(
+            [geo_sec, standby_sec, self._database('rg1', 'srv1', 'named-only', 'Named')],
+            {},
+            {'type': 'geo-replica', 'role': 'secondary', 'secondary-types': ['Geo', 'Standby']},
+        )
+        self.assertEqual({'geo-sec', 'standby-sec'}, {r['name'] for r in matched})
+
+        # Even if Named is excluded from secondary-types, a Named replica is never a primary.
+        matched_primary, _ = self._run_filter(
+            [named_with_fg],
+            fg_by_server,
+            {'type': 'geo-replica', 'role': 'primary', 'secondary-types': ['Geo']},
+        )
+        self.assertEqual([], matched_primary)
+
+        # secondary-types: [] inspects failover-group membership only.
+        matched_fg_only, _ = self._run_filter(
+            [self._database('rg1', 'srv1', 'named-fg', secondary_type='Named'),
+             self._database('rg1', 'srv1', 'geo-sec', secondary_type='Geo')],
+            fg_by_server,
+            {'type': 'geo-replica', 'secondary-types': []},
+        )
+        self.assertEqual(['named-fg'], [r['name'] for r in matched_fg_only])
+
+    def test_case_insensitive_and_failover_group_id_fallback(self):
+        fg_id = f"{self._server_id('RG1', 'SRV1')}/failoverGroups/FG1"
+        db_upper = {
+            'id': f"{self._server_id('RG1', 'SRV1')}/databases/APPDB",
+            'name': 'APPDB',
+            'resourceGroup': 'RG1',
+            'c7n:parent-id': self._server_id('RG1', 'SRV1'),
+            'properties': {'failoverGroupId': fg_id},
+        }
+        fg_lower = self._failover_group(
+            'rg1', 'srv1', 'fg1', 'primary',
+            [f"{self._server_id('rg1', 'srv1')}/databases/otherdb"],
+        )
+        matched_by_fg_id, _ = self._run_filter(
+            [db_upper],
+            {('rg1', 'srv1'): [fg_lower]},
+            {'type': 'geo-replica', 'role': 'primary'},
+        )
+        self.assertEqual(['APPDB'], [r['name'] for r in matched_by_fg_id])
+        self.assertEqual('fg1', matched_by_fg_id[0]['c7n:FailoverGroups'][0]['name'])
+
+        # When list_by_server returns empty, failoverGroupId still guards role: any,
+        # without guessing primary or secondary role.
+        db_fallback = self._database('rg1', 'srv1', 'appdb', failover_group_id=fg_id)
+        matched_any, _ = self._run_filter([db_fallback], {}, {'type': 'geo-replica'})
+        self.assertEqual(['appdb'], [r['name'] for r in matched_any])
+
+        matched_sec, _ = self._run_filter(
+            [self._database('rg1', 'srv1', 'appdb', failover_group_id=fg_id)],
+            {},
+            {'type': 'geo-replica', 'role': 'secondary'},
+        )
+        self.assertEqual([], matched_sec)
+
+        matched_pri, _ = self._run_filter(
+            [self._database('rg1', 'srv1', 'appdb', failover_group_id=fg_id)],
+            {},
+            {'type': 'geo-replica', 'role': 'primary'},
+        )
+        self.assertEqual([], matched_pri)
+
+    def test_not_geo_replica_guards_resize_action(self):
+        standalone = self._database('rg1', 'srv1', 'standalone-db')
+        fg_primary = self._database('rg1', 'srv1', 'fg-primary')
+        geo_secondary = self._database('rg1', 'srv1', 'geo-secondary', secondary_type='Geo')
+        fg_by_server = {
+            ('rg1', 'srv1'): [
+                self._failover_group('rg1', 'srv1', 'fg1', 'Primary', [fg_primary['id']]),
+            ],
+        }
+        results, client = self._run_filter(
+            [standalone, fg_primary, geo_secondary],
+            fg_by_server,
+            filter_spec={'not': [{'type': 'geo-replica'}]},
+            actions=[{'type': 'resize', 'tier': 'Standard', 'capacity': 20}],
+        )
+        self.assertEqual(['standalone-db'], [r['name'] for r in results])
+        client.databases.begin_update.assert_called_once()
+        _, args, _ = client.databases.begin_update.mock_calls[0]
+        self.assertEqual('standalone-db', args[2])
+
+    def test_not_geo_replica_secondary_allows_primary_resize(self):
+        standalone = self._database('rg1', 'srv1', 'standalone-db')
+        fg_primary = self._database('rg1', 'srv1', 'fg-primary')
+        geo_secondary = self._database('rg1', 'srv1', 'geo-secondary', secondary_type='Geo')
+        fg_secondary = self._database('rg2', 'srv2', 'fg-secondary')
+        fg_by_server = {
+            ('rg1', 'srv1'): [
+                self._failover_group('rg1', 'srv1', 'fg1', 'Primary', [fg_primary['id']]),
+            ],
+            ('rg2', 'srv2'): [
+                self._failover_group('rg2', 'srv2', 'fg1', 'Secondary', [fg_secondary['id']]),
+            ],
+        }
+        results, client = self._run_filter(
+            [standalone, fg_primary, geo_secondary, fg_secondary],
+            fg_by_server,
+            filter_spec={'not': [{'type': 'geo-replica', 'role': 'secondary'}]},
+            actions=[{'type': 'resize', 'tier': 'Standard', 'capacity': 20}],
+        )
+        self.assertEqual({'standalone-db', 'fg-primary'}, {r['name'] for r in results})
+        resized_names = {call.args[2] for call in client.databases.begin_update.mock_calls}
+        self.assertEqual({'standalone-db', 'fg-primary'}, resized_names)
+
+    def test_failover_group_lookup_error_propagates(self):
+        client = MagicMock()
+        client.failover_groups.list_by_server.side_effect = HttpResponseError('Forbidden')
+        db = self._database('rg1', 'srv1', 'appdb')
+
+        with self.sign_out_patch(), \
+                patch.object(SqlDatabase, 'get_client', return_value=client):
+            policy = self.load_policy({
+                'name': 'test-sql-database-geo-replica-error',
+                'resource': 'azure.sql-database',
+                'filters': [{'not': [{'type': 'geo-replica'}]}],
+            }, validate=True)
+            with patch.object(policy.resource_manager.source, 'get_resources',
+                              return_value=[db]), \
+                    patch.object(policy.resource_manager, 'augment', side_effect=lambda r: r):
+                with self.assertRaises(HttpResponseError):
+                    policy.run()
