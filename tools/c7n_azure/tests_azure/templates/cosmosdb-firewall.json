@@ -1,0 +1,85 @@
+{
+    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {},
+    "variables": {
+        "suffix": "[uniqueString(resourceGroup().id)]",
+        "other": [{"ipAddressOrRange": "1.2.3.4"}],
+        "portal": [
+            {"ipAddressOrRange": "13.91.105.215"},
+            {"ipAddressOrRange": "4.210.172.107"},
+            {"ipAddressOrRange": "13.88.56.148"},
+            {"ipAddressOrRange": "40.91.218.243"}
+        ],
+        "mongoPortal": [
+            {"ipAddressOrRange": "20.245.81.54"},
+            {"ipAddressOrRange": "40.118.23.126"},
+            {"ipAddressOrRange": "40.80.152.199"},
+            {"ipAddressOrRange": "13.95.130.121"}
+        ],
+        "cassandraPortal": [
+            {"ipAddressOrRange": "40.113.96.14"},
+            {"ipAddressOrRange": "104.42.11.145"},
+            {"ipAddressOrRange": "137.117.230.240"},
+            {"ipAddressOrRange": "168.61.72.237"}
+        ],
+        "legacyPortal": [
+            {"ipAddressOrRange": "104.42.195.92"},
+            {"ipAddressOrRange": "40.76.54.131"},
+            {"ipAddressOrRange": "52.176.6.30"},
+            {"ipAddressOrRange": "52.169.50.45"},
+            {"ipAddressOrRange": "52.187.184.26"}
+        ],
+        "sql": {"kind": "GlobalDocumentDB", "capabilities": [{"name": "EnableServerless"}],
+                "apiProperties": {}},
+        "mongo": {"kind": "MongoDB", "capabilities": [{"name": "EnableServerless"}],
+                  "apiProperties": {"serverVersion": "4.2"}},
+        "cassandra": {"kind": "GlobalDocumentDB",
+                      "capabilities": [{"name": "EnableServerless"}, {"name": "EnableCassandra"}],
+                      "apiProperties": {}},
+        "accounts": [
+            {"case": "current", "portal": true, "api": "[variables('sql')]",
+             "ipRules": "[concat(variables('portal'), variables('other'))]"},
+            {"case": "legacy", "portal": true, "api": "[variables('sql')]",
+             "ipRules": "[concat(variables('legacyPortal'), variables('other'))]"},
+            {"case": "mongo", "portal": true, "api": "[variables('mongo')]",
+             "ipRules": "[concat(variables('portal'), variables('mongoPortal'), variables('other'))]"},
+            {"case": "cass", "portal": true, "api": "[variables('cassandra')]",
+             "ipRules": "[concat(variables('portal'), variables('cassandraPortal'), variables('other'))]"},
+            {"case": "none", "portal": false, "api": "[variables('sql')]",
+             "ipRules": "[variables('other')]"},
+            {"case": "mongobase", "portal": false, "api": "[variables('mongo')]",
+             "ipRules": "[concat(variables('portal'), variables('other'))]"},
+            {"case": "cassnone", "portal": false, "api": "[variables('cassandra')]",
+             "ipRules": "[variables('other')]"}
+        ]
+    },
+    "resources": [
+        {
+            "type": "Microsoft.DocumentDB/databaseAccounts",
+            "apiVersion": "2024-05-15",
+            "copy": {
+                "name": "accounts",
+                "count": "[length(variables('accounts'))]"
+            },
+            "name": "[concat('cctestcosmosfw-', variables('accounts')[copyIndex()].case, '-', variables('suffix'))]",
+            "location": "[resourceGroup().location]",
+            "kind": "[variables('accounts')[copyIndex()].api.kind]",
+            "tags": {
+                "portal": "[string(variables('accounts')[copyIndex()].portal)]"
+            },
+            "properties": {
+                "databaseAccountOfferType": "Standard",
+                "locations": [
+                    {
+                        "locationName": "[resourceGroup().location]",
+                        "failoverPriority": 0
+                    }
+                ],
+                "capabilities": "[variables('accounts')[copyIndex()].api.capabilities]",
+                "apiProperties": "[variables('accounts')[copyIndex()].api.apiProperties]",
+                "ipRules": "[variables('accounts')[copyIndex()].ipRules]"
+            }
+        }
+    ]
+}
