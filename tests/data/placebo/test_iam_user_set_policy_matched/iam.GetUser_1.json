@@ -1,0 +1,28 @@
+{
+    "status_code": 200,
+    "data": {
+        "User": {
+            "Path": "/",
+            "UserName": "test-user-matched-policy",
+            "UserId": "AIDACKCEVSQ6C2EXAMPLE",
+            "Arn": "arn:aws:iam::644160558196:user/test-user-matched-policy",
+            "CreateDate": {
+                "__class__": "datetime",
+                "year": 2026,
+                "month": 12,
+                "day": 8,
+                "hour": 16,
+                "minute": 52,
+                "second": 56,
+                "microsecond": 0
+            },
+            "Tags": [
+                {
+                    "Key": "purpose",
+                    "Value": "c7n-flight-data-recording"
+                }
+            ]
+        },
+        "ResponseMetadata": {}
+    }
+}
