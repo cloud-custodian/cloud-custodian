@@ -321,6 +321,37 @@ class EmailTest(unittest.TestCase):
         )
         self.assertEqual(email["Cc"], "hello@example.com, cc@example.com")
 
+    def get_escape_mimetext(self, **action):
+        sqs_message = copy.deepcopy(SQS_MESSAGE_1)
+        sqs_message["action"].update(action)
+        sqs_message["resources"] = [
+            {"Tags": [{"Key": "Name", "Value": "<img src=x onerror=alert(1)>"}]}
+        ]
+        return get_mimetext_message(
+            MAILER_CONFIG,
+            logger,
+            sqs_message,
+            sqs_message["resources"],
+            ["peter@initech.com"],
+        )
+
+    def test_template_format_html_escapes_resource_data(self):
+        # template_format: 'html' delivers a template whose name has no html
+        # suffix as html mail, so escaping follows the content type.
+        email = self.get_escape_mimetext(template="escape", template_format="html")
+        body = email.get_payload(decode=True).decode("utf-8")
+
+        self.assertEqual(email.get_content_subtype(), "html")
+        self.assertNotIn("<img src=x onerror=alert(1)>", body)
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", body)
+
+    def test_plain_template_is_not_escaped(self):
+        email = self.get_escape_mimetext(template="escape")
+        body = email.get_payload(decode=True).decode("utf-8")
+
+        self.assertEqual(email.get_content_subtype(), "plain")
+        self.assertIn("<img src=x onerror=alert(1)>", body)
+
     def test_sendgrid(self):
         config = copy.deepcopy(MAILER_CONFIG)
         logger_mock = MagicMock()

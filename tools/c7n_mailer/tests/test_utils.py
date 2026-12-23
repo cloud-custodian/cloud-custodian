@@ -386,6 +386,34 @@ class OtherTests(unittest.TestCase):
         )
         self.assertIsNotNone(body)
 
+    def test_is_html_template(self):
+        self.assertTrue(utils.is_html_template("default.html.j2"))
+        self.assertTrue(utils.is_html_template("default.html"))
+        self.assertFalse(utils.is_html_template("default.j2"))
+        self.assertFalse(utils.is_html_template("report.txt.j2"))
+        self.assertFalse(utils.is_html_template(None))
+
+    def test_get_rendered_jinja_html_escapes_resource_data(self):
+        resource = {"Tags": [{"Key": "Name", "Value": "<img src=x onerror=alert(1)>"}]}
+        message = {
+            "action": {"template": "escape.html"},
+            "policy": {"name": "p", "resource": "ec2"},
+            "account": "a",
+            "account_id": "1",
+            "region": "us-east-1",
+        }
+        body = utils.get_rendered_jinja(
+            ["test@test.com"],
+            message,
+            [resource],
+            logging.getLogger("c7n_mailer.utils.email"),
+            "template",
+            "default",
+            MAILER_CONFIG["templates_folders"],
+        )
+        self.assertNotIn("<img src=x onerror=alert(1)>", body)
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", body)
+
     def test_get_date_age(self):
         now = datetime.utcnow().isoformat() + "Z"
         sleep(1.0)
