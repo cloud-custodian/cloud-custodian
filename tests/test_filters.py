@@ -586,6 +586,41 @@ class TestValueTypes(BaseFilterTest):
         self.assertFilter(fdata, i("1.9.11"), True)
         self.assertFilter(fdata, i("1.1"), True)
 
+    def test_version_missing_value(self):
+        fdata = {
+            "type": "value",
+            "key": "Version",
+            "op": "less-than",
+            "value_type": "version",
+            "value": "1.9.12",
+        }
+        self.assertFilter(fdata, instance(), False)
+        self.assertFilter(dict(fdata, op="not-equal"), instance(), True)
+        self.assertFilter(dict(fdata, value="absent"), instance(), True)
+        self.assertFilter(dict(fdata, value="absent"), instance(Version="1.1"), False)
+
+    def test_cidr_missing_value(self):
+        def f(**kw):
+            return dict({"type": "value", "key": "Cidr", "value_type": "cidr"}, **kw)
+
+        self.assertFilter(f(op="equal", value="0.0.0.0/0"), instance(), False)
+        self.assertFilter(f(op="not-equal", value="0.0.0.0/0"), instance(), True)
+        self.assertFilter(f(op="ni", value="10.0.0.0/8"), instance(), True)
+        self.assertFilter(f(op="ni", value="10.0.0.0/8"), instance(Cidr="10.1.1.1"), False)
+        self.assertFilter(f(value="absent"), instance(), True)
+        fdata = {"type": "value", "key": "Cidr", "op": "gte",
+                 "value_type": "cidr_size", "value": 16}
+        self.assertFilter(fdata, instance(), False)
+        self.assertFilter(fdata, instance(Cidr="10.0.0.0/24"), True)
+
+    def test_cidr_not_ipv4(self):
+        # Values that are not IPv4 compare as given, not as two Nones
+        fdata = {"type": "value", "key": "Cidr", "op": "equal",
+                 "value_type": "cidr", "value": "::/0"}
+        self.assertFilter(fdata, instance(Cidr="::/0"), True)
+        self.assertFilter(fdata, instance(Cidr="2001:db8::/32"), False)
+        self.assertFilter(fdata, instance(), False)
+
     def test_duration(self):
         fdata = {
             "type": "value",
