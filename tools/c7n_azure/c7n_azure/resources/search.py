@@ -3,6 +3,7 @@
 
 from c7n_azure.provider import resources
 from c7n_azure.resources.arm import ArmResourceManager
+from c7n_azure.resources.private_endpoint import SetPrivateEndpointAction
 
 
 @resources.register('search')
@@ -39,3 +40,9 @@ class SearchService(ArmResourceManager):
             'sku.name'
         )
         resource_type = 'Microsoft.Search/searchServices'
+
+
+@SearchService.action_registry.register('set-private-endpoint')
+class SearchSetPrivateEndpoint(SetPrivateEndpointAction):
+
+    group_id = 'searchService'

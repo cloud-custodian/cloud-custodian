@@ -11,6 +11,7 @@ from c7n_azure.constants import GRAPH_AUTH_ENDPOINT
 from c7n_azure.filters import FirewallBypassFilter, FirewallRulesFilter
 from c7n_azure.provider import resources
 from c7n_azure.resources.arm import ArmResourceManager
+from c7n_azure.resources.private_endpoint import SetPrivateEndpointAction
 from c7n_azure.session import Session
 from c7n_azure.utils import GraphHelper, model_to_jsonschema
 from dateutil.parser import isoparse
@@ -514,3 +515,9 @@ class KeyVaultUpdateAction(AzureBaseAction):
             vault_name=resource["name"],
             parameters=params
         )
+
+
+@KeyVault.action_registry.register('set-private-endpoint')
+class KeyVaultSetPrivateEndpoint(SetPrivateEndpointAction):
+
+    group_id = 'vault'
