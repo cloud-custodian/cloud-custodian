@@ -175,6 +175,28 @@ class DeleteServiceAccountKey(MethodAction):
         return {'name': r['name']}
 
 
+@ServiceAccountKey.action_registry.register('enable')
+class EnableServiceAccountKey(MethodAction):
+
+    schema = type_schema('enable')
+    method_spec = {'op': 'enable'}
+    permissions = ("iam.serviceAccountKeys.enable",)
+
+    def get_resource_params(self, m, r):
+        return {'name': r['name']}
+
+
+@ServiceAccountKey.action_registry.register('disable')
+class DisableServiceAccountKey(MethodAction):
+
+    schema = type_schema('disable')
+    method_spec = {'op': 'disable'}
+    permissions = ("iam.serviceAccountKeys.disable",)
+
+    def get_resource_params(self, m, r):
+        return {'name': r['name']}
+
+
 @resources.register('iam-role')
 class Role(QueryResourceManager):
     """GCP Organization Role
