@@ -462,6 +462,33 @@ class CosmosDBPortalIpsTest(BaseTest):
         ip_rules = sent['create_update_parameters']['properties']['ipRules']
         assert {r['ipAddressOrRange'] for r in ip_rules} == {self.other_ip, *portal}
 
+    @parameterized.expand([
+        ('absent', {}),
+        ('null', {'ipRules': None, 'virtualNetworkRules': None}),
+    ])
+    def test_missing_rule_lists(self, _name, rules):
+        """an account with no rule lists, or null ones, reads as open and can be fixed"""
+        account = {'name': 'cctestcosmosdb',
+                   'resourceGroup': 'test_rg',
+                   'kind': 'GlobalDocumentDB',
+                   'properties': {'isVirtualNetworkFilterEnabled': False,
+                                  'readLocations': [],
+                                  **rules}}
+        rules_filter = CosmosDBFirewallRulesFilter({'equal': []}, Mock())
+        assert rules_filter._query_rules(account) == IPSet(['0.0.0.0/0'])
+        bypass_filter = CosmosFirewallBypassFilter({'mode': 'equal', 'list': []}, Mock())
+        assert bypass_filter._query_bypass(account) == ['AzureCloud', 'Portal']
+
+        action = CosmosSetFirewallAction({'type': 'set-firewall-rules', 'bypass-rules': ['Portal']})
+        action.append = True
+        action.client = Mock()
+        action._process_resource(account)
+
+        sent = action.client.database_accounts.begin_create_or_update.call_args[1]
+        properties = sent['create_update_parameters']['properties']
+        assert {r['ipAddressOrRange'] for r in properties['ipRules']} == set(PORTAL_IPS)
+        assert properties['virtualNetworkRules'] == []
+
     def _cases(self, resources):
         """account name -> its firewall ips, names are cctestcosmosfw-<case>-<unique suffix>"""
         return {r['name'].split('-')[1]: {i['ipAddressOrRange'] for i in r['properties']['ipRules']}

@@ -111,7 +111,7 @@ class CosmosDB(ArmResourceManager):
 class CosmosDBFirewallRulesFilter(FirewallRulesFilter):
 
     def _query_rules(self, resource):
-        ip_rules = resource['properties'].get('ipRules', [])
+        ip_rules = resource['properties'].get('ipRules') or []
 
         is_virtual_network_filter_enabled = resource['properties']['isVirtualNetworkFilterEnabled']
         if ip_rules == []:
@@ -157,7 +157,7 @@ class CosmosFirewallBypassFilter(FirewallBypassFilter):
     schema = FirewallBypassFilter.schema(['AzureCloud', 'Portal'])
 
     def _query_bypass(self, resource):
-        ip_rules = resource['properties'].get('ipRules', [])
+        ip_rules = resource['properties'].get('ipRules') or []
 
         is_virtual_network_filter_enabled = resource['properties']['isVirtualNetworkFilterEnabled']
         if ip_rules == []:
@@ -808,7 +808,7 @@ class CosmosSetFirewallAction(SetFirewallAction):
 
         # IP rules
         existing_ip = [ip_rule['ipAddressOrRange']
-                       for ip_rule in resource['properties'].get('ipRules', [])]
+                       for ip_rule in resource['properties'].get('ipRules') or []]
         if self.data.get('ip-rules') is not None:
             ip_rules = self._build_ip_rules(existing_ip, self.data.get('ip-rules', []))
         else:
@@ -841,7 +841,7 @@ class CosmosSetFirewallAction(SetFirewallAction):
 
         # Add VNET rules
         existing_vnet = \
-            [r['id'] for r in resource['properties'].get('virtualNetworkRules', [])]
+            [r['id'] for r in resource['properties'].get('virtualNetworkRules') or []]
 
         if self.data.get('virtual-network-rules') is not None:
             vnet_rules = self._build_vnet_rules(existing_vnet,
