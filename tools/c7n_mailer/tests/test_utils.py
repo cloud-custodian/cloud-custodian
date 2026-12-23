@@ -386,13 +386,12 @@ class OtherTests(unittest.TestCase):
         )
         self.assertIsNotNone(body)
 
-    def test_html_autoescape_predicate(self):
-        self.assertTrue(utils.html_autoescape("default.html.j2"))
-        self.assertTrue(utils.html_autoescape("report.htm.j2"))
-        self.assertTrue(utils.html_autoescape("default.html"))
-        self.assertFalse(utils.html_autoescape("default.j2"))
-        self.assertFalse(utils.html_autoescape("report.txt.j2"))
-        self.assertFalse(utils.html_autoescape(None))
+    def test_is_html_template(self):
+        self.assertTrue(utils.is_html_template("default.html.j2"))
+        self.assertTrue(utils.is_html_template("default.html"))
+        self.assertFalse(utils.is_html_template("default.j2"))
+        self.assertFalse(utils.is_html_template("report.txt.j2"))
+        self.assertFalse(utils.is_html_template(None))
 
     def test_get_rendered_jinja_html_escapes_resource_data(self):
         resource = {"Tags": [{"Key": "Name", "Value": "<img src=x onerror=alert(1)>"}]}

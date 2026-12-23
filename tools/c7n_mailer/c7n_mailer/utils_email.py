@@ -4,7 +4,7 @@ import logging
 from email.mime.text import MIMEText
 from email.utils import parseaddr
 
-from .utils import get_message_subject, get_rendered_jinja
+from .utils import get_message_subject, get_rendered_jinja, is_html_template
 
 logger = logging.getLogger("c7n_mailer.utils.email")
 
@@ -104,15 +104,24 @@ def set_mimetext_headers(
 
 
 def get_mimetext_message(config, logger, message, resources, to_addrs):
-    body = get_rendered_jinja(
-        to_addrs, message, resources, logger, "template", "default", config["templates_folders"]
-    )
-
     email_format = message["action"].get("template_format", None)
     if not email_format:
         email_format = (
-            message["action"].get("template", "default").endswith("html") and "html" or "plain"
+            is_html_template(message["action"].get("template", "default")) and "html" or "plain"
         )
+
+    # Escape on the delivered content type rather than the template name, so an
+    # explicit template_format: 'html' on a plain text template still escapes.
+    body = get_rendered_jinja(
+        to_addrs,
+        message,
+        resources,
+        logger,
+        "template",
+        "default",
+        config["templates_folders"],
+        autoescape=email_format == "html",
+    )
 
     return set_mimetext_headers(
         message=MIMEText(body, email_format, "utf-8"),
