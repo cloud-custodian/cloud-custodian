@@ -462,6 +462,22 @@ class CosmosDBPortalIpsTest(BaseTest):
         ip_rules = sent['create_update_parameters']['properties']['ipRules']
         assert {r['ipAddressOrRange'] for r in ip_rules} == {self.other_ip, *portal}
 
+    def test_portal_ips_go_out_in_a_stable_order(self):
+        """the ips come from a set, so without sorting the request body changes run to run"""
+        account = self._account(self.mongo, [])
+        action = CosmosSetFirewallAction(
+            {'type': 'set-firewall-rules', 'bypass-rules': ['Portal', 'AzureCloud']})
+        action.append = True
+        action.client = Mock()
+        action._process_resource(account)
+
+        sent = action.client.database_accounts.begin_create_or_update.call_args[1]
+        ip_rules = [r['ipAddressOrRange']
+                    for r in sent['create_update_parameters']['properties']['ipRules']]
+        assert ip_rules == [self.other_ip,
+                            *sorted(PORTAL_IPS + MONGO_PORTAL_IPS),
+                            *AZURE_CLOUD_IPS]
+
     @parameterized.expand([
         ('absent', {}),
         ('null', {'ipRules': None, 'virtualNetworkRules': None}),

@@ -829,9 +829,9 @@ class CosmosSetFirewallAction(SetFirewallAction):
         bypass_rules = self.data.get('bypass-rules', existing_bypass)
 
         if 'Portal' in bypass_rules:
-            ip_rules.extend(_portal_ips(resource).difference(ip_rules))
+            ip_rules.extend(sorted(_portal_ips(resource).difference(ip_rules)))
         if 'AzureCloud' in bypass_rules:
-            ip_rules.extend(set(AZURE_CLOUD_IPS).difference(ip_rules))
+            ip_rules.extend(sorted(set(AZURE_CLOUD_IPS).difference(ip_rules)))
 
         # If the user has too many rules raise exception
         if len(ip_rules) > self.rule_limit:
