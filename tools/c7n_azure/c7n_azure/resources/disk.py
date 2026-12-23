@@ -1,10 +1,12 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 
+import re
 import time
 from c7n_azure import constants
 from c7n_azure.resources.arm import ArmResourceManager
 from c7n_azure.provider import resources
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.utils import type_schema
 from c7n_azure.actions.base import AzureBaseAction
 from c7n_azure.filters import DEFAULT_TAG
@@ -628,3 +630,160 @@ class DiskSnapshotAction(AzureBaseAction):
             return name
         suffix = f'-{StringUtils.naming_hash(disk_id.lower())}-{stamp}'
         return disk_name[:80 - len(suffix)] + suffix
+
+
+DISK_ENCRYPTION_SET_ID = re.compile(
+    r'^/subscriptions/[^/]+/resourceGroups/[^/]+'
+    r'/providers/Microsoft\.Compute/diskEncryptionSets/[^/]+$',
+    re.IGNORECASE,
+)
+
+
+@Disk.action_registry.register('encrypt')
+class DiskEncryptAction(AzureBaseAction):
+    """Encrypt each disk with a customer-managed key from a disk encryption set.
+
+    ``disk-encryption-set`` is the resource ID of the set. The key stays in Key Vault and
+    the set points at it, so the policy only holds the ID. The disk gets the set's
+    encryption type, so a double encryption set works too.
+
+    A set only works for disks in its own region and subscription, so disks anywhere
+    else are skipped and logged. So are disks attached to a VM that isn't deallocated and
+    disks that were ever on Azure Disk Encryption, because Azure won't move those to a
+    customer-managed key.
+
+    The action raises before touching any disks if the set doesn't exist or can't be read.
+    If a disk fails to update, the rest are still encrypted, then the action raises so
+    later actions in the policy don't run.
+
+    Needs at least ``Microsoft.Compute/diskEncryptionSets/read``,
+    ``Microsoft.Compute/disks/read`` and ``Microsoft.Compute/disks/write``.
+
+    :example:
+
+    Move unattached disks off the platform key:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: azure-disk-unattached-cmk
+            resource: azure.disk
+            filters:
+              - type: value
+                key: properties.diskState
+                value: Unattached
+              - not:
+                - type: value
+                  key: properties.encryption.type
+                  value: CustomerKey
+                  op: contains
+            actions:
+              - type: encrypt
+                disk-encryption-set: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-rg/providers/Microsoft.Compute/diskEncryptionSets/my-des
+    """  # noqa: E501
+
+    schema = type_schema(
+        'encrypt',
+        required=['disk-encryption-set'],
+        **{'disk-encryption-set': {'type': 'string'}},
+    )
+
+    # Encryption types a disk can be switched to. A confidential VM set can't be used here.
+    DISK_ENCRYPTION_TYPES = (
+        'EncryptionAtRestWithCustomerKey',
+        'EncryptionAtRestWithPlatformAndCustomerKeys',
+    )
+    # Unattached, or attached to a deallocated VM.
+    ENCRYPTABLE_STATES = (constants.DISK_STATE_UNATTACHED, constants.DISK_STATE_RESERVED)
+
+    def validate(self):
+        des_id = self.data['disk-encryption-set']
+        if not DISK_ENCRYPTION_SET_ID.match(des_id):
+            raise PolicyValidationError(
+                f"{self.type}: 'disk-encryption-set' must be a disk encryption set "
+                f"resource ID, got '{des_id}'"
+            )
+        return self
+
+    def process(self, resources, event=None):
+        if not resources:
+            return []
+        des_id = self.data['disk-encryption-set']
+        des_subscription = ResourceIdParser.get_subscription_id(des_id)
+        subscription = self.manager.get_session().get_subscription_id()
+        if des_subscription.lower() != subscription.lower():
+            # The client only reaches the current subscription, so the set can't be
+            # looked up, and none of these disks could use it anyway.
+            self.log.warning(
+                "Skipping %d disks, disk encryption set '%s' is in subscription '%s' "
+                "and the disks are in '%s'",
+                len(resources), des_id, des_subscription, subscription)
+            return []
+
+        # Raises if the set doesn't exist or can't be read, before any disk is touched.
+        self.des = self.manager.get_client().disk_encryption_sets.get(
+            ResourceIdParser.get_resource_group(des_id),
+            ResourceIdParser.get_resource_name(des_id),
+        )
+        if self.des.encryption_type not in self.DISK_ENCRYPTION_TYPES:
+            raise PolicyExecutionError(
+                f"{self.type}: disk encryption set '{des_id}' has encryption type "
+                f"'{self.des.encryption_type}', which can't be used for this action"
+            )
+
+        disks = [r for r in resources if self._can_encrypt(r)]
+        if not disks:
+            return []
+        return super().process(disks, event)
+
+    def _can_encrypt(self, disk):
+        props = disk.get('properties', {})
+        state = props.get('diskState')
+        if disk['location'].lower() != self.des.location.lower():
+            reason = f"it's in '{disk['location']}' and the set is in '{self.des.location}'"
+        elif state not in self.ENCRYPTABLE_STATES:
+            reason = f"its state is '{state}', it has to be unattached or on a deallocated VM"
+        elif props.get('encryptionSettingsCollection'):
+            reason = "it was on Azure Disk Encryption"
+        elif (props.get('encryption', {}).get('diskEncryptionSetId') or '').lower() == \
+                self.des.id.lower():
+            reason = "it's already on this disk encryption set"
+        else:
+            return True
+        self.log.warning(
+            "Skipping disk '%s' in resource group '%s', %s",
+            disk['name'], disk['resourceGroup'], reason,
+            extra=self._get_action_log_metadata(disk))
+        return False
+
+    def _process_resources(self, resources, event):
+        # The base class only logs failures outside pytest and leaves out the resource
+        # group, then later actions still run. Log each one, encrypt the rest, then raise.
+        self._prepare_processing()
+        failures = []
+        for resource in resources:
+            try:
+                self._log_modified_resource(resource, self._process_resource(resource))
+            except Exception as e:
+                self.log.error(
+                    "Encrypting disk '%s' in resource group '%s' with disk encryption set "
+                    "'%s' failed: %s",
+                    resource.get('name'), resource.get('resourceGroup'), self.des.id, e,
+                    exc_info=True, extra=self._get_action_log_metadata(resource))
+                failures.append(e)
+        if failures:
+            raise failures[0]
+
+    def _prepare_processing(self):
+        self.client = self.manager.get_client()
+
+    def _process_resource(self, resource):
+        self.client.disks.begin_update(
+            resource['resourceGroup'],
+            resource['name'],
+            {'encryption': {
+                'type': self.des.encryption_type,
+                'disk_encryption_set_id': self.des.id,
+            }},
+        ).result()
+        return f"Encrypted with disk encryption set '{self.des.name}'"

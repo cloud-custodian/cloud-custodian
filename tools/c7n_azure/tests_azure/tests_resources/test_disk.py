@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 import datetime
 import logging
-from c7n.exceptions import PolicyValidationError
+from types import SimpleNamespace
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.utils import local_session
 from c7n_azure.session import Session
 from c7n_azure.utils import ResourceIdParser, ThreadHelper
@@ -12,8 +13,10 @@ from ..azure_common import (
     DEFAULT_SUBSCRIPTION_ID, BaseTest, arm_template, cassette_name, requires_arm_polling,
     strict_cassette
 )
-from azure.core.exceptions import AzureError, HttpResponseError
-from c7n_azure.resources.disk import DiskSnapshotAction, ModifyDiskTypeAction
+from azure.core.exceptions import AzureError, HttpResponseError, ResourceNotFoundError
+from c7n_azure.resources.disk import (
+    DiskEncryptAction, DiskSnapshotAction, ModifyDiskTypeAction
+)
 from azure.mgmt.compute import ComputeManagementClient
 
 
@@ -753,3 +756,293 @@ class DiskSnapshotTest(BaseTest):
         snapshots = self._snapshots_in('test_disk-snapshot-tag-limit')
         sources = [s.creation_data.source_resource_id.rsplit('/', 1)[-1] for s in snapshots]
         assert sources == ['cctest-snapshot-limit-b']
+
+
+class DiskEncryptTest(BaseTest):
+
+    des_id = (
+        f'/subscriptions/{DEFAULT_SUBSCRIPTION_ID}/resourceGroups/cmk-rg'
+        '/providers/Microsoft.Compute/diskEncryptionSets/cctest-des'
+    )
+
+    def _load_encrypt_policy(self, des_id=None):
+        with self.sign_out_patch():
+            return self.load_policy({
+                'name': 'test-azure-disk-encrypt',
+                'resource': 'azure.disk',
+                'actions': [{'type': 'encrypt', 'disk-encryption-set': des_id or self.des_id}],
+            }, validate=True)
+
+    def _des(self, location='eastus', encryption_type='EncryptionAtRestWithCustomerKey'):
+        return SimpleNamespace(
+            id=self.des_id, name='cctest-des', location=location,
+            encryption_type=encryption_type,
+        )
+
+    @staticmethod
+    def _disk(name='cctest-disk', location='eastus', state='Unattached', **props):
+        return {
+            'id': (
+                f'/subscriptions/{DEFAULT_SUBSCRIPTION_ID}/resourceGroups/test_disk'
+                f'/providers/Microsoft.Compute/disks/{name}'
+            ),
+            'name': name,
+            'resourceGroup': 'test_disk',
+            'location': location,
+            'properties': {'diskState': state, **props},
+        }
+
+    def _client(self, des=None):
+        """A fake compute client whose set lookup returns ``des``, or raises it."""
+        client = MagicMock()
+        if isinstance(des, Exception):
+            client.disk_encryption_sets.get.side_effect = des
+        else:
+            client.disk_encryption_sets.get.return_value = des or self._des()
+        return client
+
+    def _run(self, disks, des=None, subscription=DEFAULT_SUBSCRIPTION_ID, client=None):
+        """Run the action on ``disks`` against a fake client, and return the client."""
+        action = self._load_encrypt_policy().resource_manager.actions[0]
+        client = client or self._client(des)
+        session = MagicMock()
+        session.get_subscription_id.return_value = subscription
+        with patch.object(action.manager, 'get_client', return_value=client), \
+                patch.object(action.manager, 'get_session', return_value=session):
+            action.process(disks)
+        return client
+
+    def _assert_skipped(self, disk, reason, des=None):
+        with self.assertLogs('custodian.azure.AzureBaseAction', level='WARNING') as logs:
+            client = self._run([disk], des=des)
+
+        client.disks.begin_update.assert_not_called()
+        assert any(
+            f"Skipping disk '{disk['name']}'" in line and reason in line for line in logs.output
+        ), logs.output
+
+    def test_encrypt_schema_registers_the_action(self):
+        action = self._load_encrypt_policy().resource_manager.actions[0]
+
+        assert isinstance(action, DiskEncryptAction)
+
+    def test_encrypt_schema_requires_disk_encryption_set(self):
+        with self.sign_out_patch(), pytest.raises(
+                PolicyValidationError, match="'disk-encryption-set' is a required property"):
+            self.load_policy({
+                'name': 'test-azure-disk-encrypt',
+                'resource': 'azure.disk',
+                'actions': [{'type': 'encrypt'}],
+            }, validate=True)
+
+    def test_encrypt_rejects_an_id_that_isnt_a_disk_encryption_set(self):
+        vault_id = (
+            f'/subscriptions/{DEFAULT_SUBSCRIPTION_ID}/resourceGroups/cmk-rg'
+            '/providers/Microsoft.KeyVault/vaults/cctest-kv'
+        )
+
+        with pytest.raises(PolicyValidationError, match="must be a disk encryption set"):
+            self._load_encrypt_policy(vault_id)
+
+    def test_encrypt_accepts_an_id_in_any_case(self):
+        action = self._load_encrypt_policy(self.des_id.lower()).resource_manager.actions[0]
+
+        assert action.data['disk-encryption-set'] == self.des_id.lower()
+
+    def test_encrypt_moves_an_unattached_disk_onto_the_set(self):
+        client = self._run([self._disk()])
+
+        client.disk_encryption_sets.get.assert_called_once_with('cmk-rg', 'cctest-des')
+        client.disks.begin_update.assert_called_once_with(
+            'test_disk', 'cctest-disk',
+            {'encryption': {
+                'type': 'EncryptionAtRestWithCustomerKey',
+                'disk_encryption_set_id': self.des_id,
+            }},
+        )
+        client.disks.begin_update.return_value.result.assert_called_once_with()
+
+    def test_encrypt_works_on_a_disk_of_a_deallocated_vm(self):
+        client = self._run([self._disk(state='Reserved')])
+
+        client.disks.begin_update.assert_called_once()
+
+    def test_encrypt_uses_the_double_encryption_type_from_the_set(self):
+        double = 'EncryptionAtRestWithPlatformAndCustomerKeys'
+
+        client = self._run([self._disk()], des=self._des(encryption_type=double))
+
+        body = client.disks.begin_update.call_args.args[2]
+        assert body['encryption']['type'] == double
+
+    def test_encrypt_compares_regions_in_any_case(self):
+        client = self._run([self._disk(location='EastUS')])
+
+        client.disks.begin_update.assert_called_once()
+
+    def test_encrypt_skips_a_disk_in_another_region(self):
+        self._assert_skipped(self._disk(location='westus'), "it's in 'westus'")
+
+    def test_encrypt_skips_a_disk_on_a_running_vm(self):
+        self._assert_skipped(self._disk(state='Attached'), "its state is 'Attached'")
+
+    def test_encrypt_skips_a_disk_that_was_on_azure_disk_encryption(self):
+        disk = self._disk(encryptionSettingsCollection={'enabled': False})
+
+        self._assert_skipped(disk, "it was on Azure Disk Encryption")
+
+    def test_encrypt_skips_a_disk_already_on_the_set(self):
+        disk = self._disk(encryption={
+            'type': 'EncryptionAtRestWithCustomerKey',
+            'diskEncryptionSetId': self.des_id.upper(),
+        })
+
+        self._assert_skipped(disk, "already on this disk encryption set")
+
+    def test_encrypt_still_encrypts_other_disks_when_one_is_skipped(self):
+        disks = [self._disk('cctest-west', location='westus'), self._disk('cctest-east')]
+
+        client = self._run(disks)
+
+        client.disks.begin_update.assert_called_once()
+        assert client.disks.begin_update.call_args.args[1] == 'cctest-east'
+
+    def test_encrypt_logs_every_failed_disk_then_raises(self):
+        action = self._load_encrypt_policy().resource_manager.actions[0]
+        client = MagicMock()
+        client.disk_encryption_sets.get.return_value = self._des()
+        client.disks.begin_update.side_effect = [
+            HttpResponseError('KeyVaultAccessForbidden'), MagicMock(), HttpResponseError('boom'),
+        ]
+        session = MagicMock()
+        session.get_subscription_id.return_value = DEFAULT_SUBSCRIPTION_ID
+        disks = [self._disk('cctest-a'), self._disk('cctest-b'), self._disk('cctest-c')]
+
+        with patch.object(action.manager, 'get_client', return_value=client), \
+                patch.object(action.manager, 'get_session', return_value=session), \
+                self.assertLogs('custodian.azure.AzureBaseAction', level='ERROR') as logs, \
+                pytest.raises(HttpResponseError, match='KeyVaultAccessForbidden'):
+            action.process(disks)
+
+        assert client.disks.begin_update.call_count == 3
+        assert len(logs.output) == 2
+        assert "Encrypting disk 'cctest-a' in resource group 'test_disk'" in logs.output[0]
+        assert self.des_id in logs.output[0]
+        assert 'KeyVaultAccessForbidden' in logs.output[0]
+        assert "Encrypting disk 'cctest-c'" in logs.output[1]
+
+    def test_encrypt_skips_every_disk_when_the_set_is_in_another_subscription(self):
+        other = '00000000-0000-0000-0000-000000000000'
+
+        with self.assertLogs('custodian.azure.AzureBaseAction', level='WARNING') as logs:
+            client = self._run([self._disk(), self._disk('cctest-disk-2')], subscription=other)
+
+        client.disk_encryption_sets.get.assert_not_called()
+        client.disks.begin_update.assert_not_called()
+        assert any("Skipping 2 disks" in line and other in line for line in logs.output)
+
+    def test_encrypt_raises_when_the_set_does_not_exist(self):
+        client = self._client(ResourceNotFoundError('not found'))
+
+        with pytest.raises(ResourceNotFoundError):
+            self._run([self._disk(), self._disk('cctest-disk-2')], client=client)
+
+        client.disks.begin_update.assert_not_called()
+
+    def test_encrypt_raises_when_the_set_cant_be_read(self):
+        client = self._client(HttpResponseError('AuthorizationFailed'))
+
+        with pytest.raises(HttpResponseError, match='AuthorizationFailed'):
+            self._run([self._disk(), self._disk('cctest-disk-2')], client=client)
+
+        client.disks.begin_update.assert_not_called()
+
+    def test_encrypt_raises_on_a_confidential_vm_set(self):
+        client = self._client(self._des(encryption_type='ConfidentialVmEncryptedWithCustomerKey'))
+
+        with pytest.raises(PolicyExecutionError, match='ConfidentialVmEncryptedWithCustomerKey'):
+            self._run([self._disk(), self._disk('cctest-disk-2')], client=client)
+
+        client.disks.begin_update.assert_not_called()
+
+
+# Polling stays on in playback so the recorded poll requests are replayed, which
+# @strict_cassette requires.
+@requires_arm_polling
+class DiskEncryptLiveTest(BaseTest):
+
+    recording_resource_group = 'test_disk-encrypt'
+
+    def _des_id(self, name):
+        return (
+            f'/subscriptions/{self.session.get_subscription_id()}'
+            f'/resourceGroups/test_disk-encrypt'
+            f'/providers/Microsoft.Compute/diskEncryptionSets/{name}'
+        )
+
+    def _encrypt_policy(self, name_pattern, des_name):
+        return self.load_policy({
+            'name': 'test-azure-disk-encrypt',
+            'resource': 'azure.disk',
+            'filters': [{'type': 'value', 'key': 'name', 'op': 'regex', 'value': name_pattern}],
+            'actions': [{'type': 'encrypt', 'disk-encryption-set': self._des_id(des_name)}],
+        }, validate=True)
+
+    def _encryption_of(self, disk_name):
+        client = self.session.client('azure.mgmt.compute.ComputeManagementClient')
+        return client.disks.get('test_disk-encrypt', disk_name).encryption
+
+    @arm_template('disk-encrypt.json')
+    @strict_cassette('disk-encrypt')
+    def test_encrypt_moves_a_disk_onto_the_set_and_skips_other_regions(self):
+        p = self._encrypt_policy('^cctest-encrypt-(eastus-)?disk$', 'cctest-des')
+
+        with self.assertLogs('custodian.azure.AzureBaseAction', level='WARNING') as logs:
+            disks = p.run()
+
+        assert sorted(d['name'] for d in disks) == [
+            'cctest-encrypt-disk', 'cctest-encrypt-eastus-disk',
+        ]
+        encryption = self._encryption_of('cctest-encrypt-disk')
+        assert encryption.type == 'EncryptionAtRestWithCustomerKey'
+        assert encryption.disk_encryption_set_id.lower() == self._des_id('cctest-des').lower()
+        assert any(
+            "Skipping disk 'cctest-encrypt-eastus-disk'" in line for line in logs.output
+        ), logs.output
+        assert self._encryption_of('cctest-encrypt-eastus-disk').type == \
+            'EncryptionAtRestWithPlatformKey'
+
+    @arm_template('disk-encrypt.json')
+    @strict_cassette('disk-encrypt-double')
+    def test_encrypt_uses_double_encryption_from_the_set(self):
+        disks = self._encrypt_policy('^cctest-encrypt-double-disk$', 'cctest-des-double').run()
+
+        assert [d['name'] for d in disks] == ['cctest-encrypt-double-disk']
+        encryption = self._encryption_of('cctest-encrypt-double-disk')
+        assert encryption.type == 'EncryptionAtRestWithPlatformAndCustomerKeys'
+        assert encryption.disk_encryption_set_id.lower() == \
+            self._des_id('cctest-des-double').lower()
+
+    @arm_template('disk-encrypt.json')
+    @strict_cassette('disk-encrypt-missing-set')
+    def test_encrypt_raises_when_the_set_does_not_exist(self):
+        p = self._encrypt_policy('^cctest-encrypt-noaccess-a$', 'cctest-des-missing')
+
+        with pytest.raises(ResourceNotFoundError):
+            p.run()
+
+        assert self._encryption_of('cctest-encrypt-noaccess-a').type == \
+            'EncryptionAtRestWithPlatformKey'
+
+    @arm_template('disk-encrypt.json')
+    @strict_cassette('disk-encrypt-failure')
+    def test_encrypt_logs_every_failed_disk_then_raises(self):
+        # cctest-des-noaccess has no access to its key, so Azure rejects every disk.
+        p = self._encrypt_policy('^cctest-encrypt-noaccess-[ab]$', 'cctest-des-noaccess')
+
+        with self.assertLogs('custodian.azure.AzureBaseAction', level='ERROR') as logs, \
+                pytest.raises(HttpResponseError, match='KeyVaultAccessForbidden'):
+            p.run()
+
+        for name in ('cctest-encrypt-noaccess-a', 'cctest-encrypt-noaccess-b'):
+            assert any(f"Encrypting disk '{name}'" in line for line in logs.output), logs.output
