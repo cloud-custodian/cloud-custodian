@@ -220,7 +220,7 @@ class SetBoundary(BaseAction):
 class RoleSetBoundary(SetBoundary):
 
     def get_permissions(self):
-        if self.data.get('state', True):
+        if self.data.get('state', 'present') == 'present':
             return ('iam:PutRolePermissionsBoundary',)
         return ('iam:DeleteRolePermissionsBoundary',)
 
@@ -372,7 +372,7 @@ class SetGroups(BaseAction):
 class UserSetBoundary(SetBoundary):
 
     def get_permissions(self):
-        if self.data.get('state', True):
+        if self.data.get('state', 'present') == 'present':
             return ('iam:PutUserPermissionsBoundary',)
         return ('iam:DeleteUserPermissionsBoundary',)
 
@@ -1368,6 +1368,19 @@ class RoleDelete(BaseAction):
     """
     schema = type_schema('delete', force={'type': 'boolean'})
     permissions = ('iam:DeleteRole', 'iam:DeleteInstanceProfile',)
+    force_permissions = (
+        'iam:ListAttachedRolePolicies',
+        'iam:DetachRolePolicy',
+        'iam:ListRolePolicies',
+        'iam:DeleteRolePolicy',
+        'iam:ListInstanceProfilesForRole',
+        'iam:RemoveRoleFromInstanceProfile',
+    )
+
+    def get_permissions(self):
+        if self.data.get('force', False):
+            return self.permissions + self.force_permissions
+        return self.permissions
 
     def detach_inline_policies(self, client, r):
         policies = (self.manager.retry(
@@ -1575,7 +1588,8 @@ class PolicyDelete(BaseAction):
 
     """
     schema = type_schema('delete')
-    permissions = ('iam:DeletePolicy',)
+    permissions = (
+        'iam:DeletePolicy', 'iam:DeletePolicyVersion', 'iam:ListPolicyVersions')
 
     def process(self, resources):
         client = local_session(self.manager.session_factory).client('iam')
@@ -2993,6 +3007,7 @@ class UserDelete(BaseAction):
 
     permissions = (
         'iam:ListAttachedUserPolicies',
+        'iam:ListUserPolicies',
         'iam:ListAccessKeys',
         'iam:ListGroupsForUser',
         'iam:ListMFADevices',

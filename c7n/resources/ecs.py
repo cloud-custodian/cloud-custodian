@@ -629,7 +629,7 @@ class DeleteService(BaseAction):
     """Delete service(s)."""
 
     schema = type_schema('delete')
-    permissions = ('ecs:DeleteService',)
+    permissions = ('ecs:DeleteService', 'ecs:UpdateService')
 
     def process(self, resources):
         client = local_session(self.manager.session_factory).client('ecs')

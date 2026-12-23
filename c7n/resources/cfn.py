@@ -115,7 +115,8 @@ class Delete(BaseAction):
     """
 
     schema = type_schema('delete', force={'type': 'boolean', 'default': False})
-    permissions = ('cloudformation:DeleteStack', 'cloudformation:UpdateStack')
+    permissions = (
+        'cloudformation:DeleteStack', 'cloudformation:UpdateTerminationProtection')
 
     def process(self, stacks):
         with self.executor_factory(max_workers=3) as w:
@@ -173,7 +174,7 @@ class SetProtection(BaseAction):
 
     schema = type_schema('set-protection', state={'type': 'boolean', 'default': False})
 
-    permissions = ('cloudformation:UpdateStack',)
+    permissions = ('cloudformation:UpdateTerminationProtection',)
 
     def process(self, stacks):
         client = local_session(self.manager.session_factory).client('cloudformation')
