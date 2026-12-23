@@ -7,7 +7,7 @@ import copy
 import datetime
 from datetime import timedelta
 import enum
-from functools import partial, reduce
+from functools import partial, reduce, wraps
 import fnmatch
 import ipaddress
 import logging
@@ -128,6 +128,7 @@ VALUE_TYPES = [
 class FilterRegistry(PluginRegistry):
 
     value_filter_class = None
+    on_error_actions = ('skip', 'drop')
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
@@ -161,6 +162,9 @@ class FilterRegistry(PluginRegistry):
                 return self['and'](data, self, manager)
             elif op == 'not':
                 return self['not'](data, self, manager)
+            elif op == 'on-error':
+                raise PolicyValidationError(
+                    "Invalid filter shorthand using reserved 'on-error' key: %s" % (data,))
             return self.value_filter_class(data, manager)
         if isinstance(data, str):
             filter_type = data
@@ -173,11 +177,39 @@ class FilterRegistry(PluginRegistry):
                     self.plugin_type, data))
         filter_class = self.get(filter_type)
         if filter_class is not None:
-            return filter_class(data, manager)
+            instance = filter_class(data, manager)
+            if isinstance(data, dict) and 'on-error' in data:
+                return self._wrap_on_error(instance, data['on-error'])
+            return instance
         else:
             raise PolicyValidationError(
                 "%s Invalid filter type %s" % (
                     self.plugin_type, data))
+
+    @classmethod
+    def _wrap_on_error(cls, filter_instance, mode):
+        if mode not in cls.on_error_actions:
+            raise PolicyValidationError(
+                "Invalid filter on-error action %r, expected one of %s" % (
+                    mode, cls.on_error_actions))
+
+        orig_process = filter_instance.process
+
+        @wraps(orig_process)
+        def _process_with_on_error(resources, *args, **kwargs):
+            try:
+                return orig_process(resources, *args, **kwargs)
+            except Exception as err:
+                filter_instance.log.warning(
+                    "Filter %s failed (%s); applying on-error=%s",
+                    getattr(filter_instance, 'type', filter_instance.__class__.__name__),
+                    err,
+                    mode,
+                )
+                return [] if mode == 'drop' else resources
+
+        filter_instance.process = _process_with_on_error
+        return filter_instance
 
 
 def trim_runtime(filters):
@@ -503,6 +535,14 @@ class And(BooleanGroupFilter):
 
 
 class Not(BooleanGroupFilter):
+
+    def validate(self):
+        super(Not, self).validate()
+        for f in iter_filters(self.filters):
+            if isinstance(f.data, dict) and f.data.get('on-error') == 'drop':
+                raise PolicyValidationError(
+                    "Filter 'on-error: drop' is not supported inside a 'not' block: %s" % (f.data,))
+        return self
 
     def process(self, resources, event=None):
         if self.manager:
