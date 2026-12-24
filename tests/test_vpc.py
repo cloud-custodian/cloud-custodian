@@ -2203,6 +2203,33 @@ def test_cross_az_nat_gateway_regional_nat(test, caplog):
     )
 
 
+class ModifySecurityGroupsRemoveAllTest(BaseTest):
+
+    def test_remove_all_applies_isolation_group(self):
+        mock_factory = MagicMock()
+        mock_factory.region = 'us-east-1'
+        p = self.load_policy({
+            "name": "quarantine",
+            "resource": "eni",
+            "actions": [{
+                "type": "modify-security-groups",
+                "remove": "all",
+                "isolation-group": "sg-isolate"}]}, session_factory=mock_factory)
+
+        # every group goes, no matter how many are attached
+        attached = {
+            "eni-1": ["sg-a"],
+            "eni-2": ["sg-a", "sg-b"],
+            "eni-3": ["sg-a", "sg-b", "sg-c"]}
+        p.resource_manager.actions[0].process([
+            {"NetworkInterfaceId": eni, "Groups": [{"GroupId": g} for g in groups]}
+            for eni, groups in attached.items()])
+        modify = mock_factory().client('ec2').modify_network_interface_attribute
+        self.assertEqual(
+            {c.kwargs["NetworkInterfaceId"]: c.kwargs["Groups"] for c in modify.mock_calls},
+            {eni: ["sg-isolate"] for eni in attached})
+
+
 class PeeringConnectionTest(BaseTest):
 
     def test_peer_cross_account(self):
