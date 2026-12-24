@@ -79,6 +79,9 @@ GRAPH_ENDPOINT_PERMISSIONS = {
     # Organization endpoints
     'organization': ['Organization.Read.All'],
 
+    # Reports endpoints
+    'reports/authenticationMethods/userRegistrationDetails': ['AuditLog.Read.All'],
+
     # Application and service principal endpoints
     'applications': ['Application.Read.All'],
     'servicePrincipals': ['Application.Read.All'],

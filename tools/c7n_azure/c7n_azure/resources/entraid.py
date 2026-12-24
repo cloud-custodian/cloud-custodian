@@ -19,3 +19,6 @@ from c7n_azure.resources.entraid_authorization_policy import EntraIDAuthorizatio
 from c7n_azure.resources.entraid_named_locations import EntraIDNamedLocation  # noqa: F401
 from c7n_azure.resources.entraid_application import EntraIDApplication  # noqa: F401
 from c7n_azure.resources.entraid_application import EntraIDServicePrincipal  # noqa: F401
+from c7n_azure.resources.entraid_user_registration_details import (  # noqa: F401
+    EntraIDUserRegistrationDetails,
+)
