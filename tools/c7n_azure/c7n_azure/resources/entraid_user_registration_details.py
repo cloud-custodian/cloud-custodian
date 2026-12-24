@@ -96,6 +96,7 @@ class EntraIDUserRegistrationDetails(GraphResourceManager):
             'isMfaCapable',
             'isSsprCapable',
             'isPasswordlessCapable',
+            'methodsRegistered',
             'lastUpdatedDateTime',
             'id'
         )

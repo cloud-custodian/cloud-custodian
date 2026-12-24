@@ -73,6 +73,7 @@ class EntraIDUserRegistrationDetailsTest(BaseTest):
         self.assertEqual(resource_type.date, 'lastUpdatedDateTime')
         self.assertTrue(resource_type.global_resource)
         self.assertEqual(resource_type.permissions, ('AuditLog.Read.All',))
+        self.assertIn('methodsRegistered', resource_type.default_report_fields)
 
     def test_endpoint_permission_is_least_privileged(self):
         self.assertEqual(get_required_permissions_for_endpoint(ENDPOINT), ['AuditLog.Read.All'])
