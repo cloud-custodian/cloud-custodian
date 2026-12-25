@@ -2,16 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import datetime
+import logging
 from dateutil.parser import parse as date_parse
 from unittest import mock
 import shutil
 import time
 
+import pytest
+
 from c7n.ctx import ExecutionContext
 from c7n.config import Bag, Config
 from c7n.testing import mock_datetime_now
 from c7n.output import metrics_outputs
-from c7n.utils import parse_url_config, reset_session_cache
+from c7n.utils import local_session, parse_url_config, reset_session_cache
 
 from c7n_gcp.output import (
     GCPStorageOutput, StackDriverLogging, StackDriverMetrics)
@@ -117,15 +120,54 @@ def get_blob_output(request, output_url=None, cleanup=True):
 @mock.patch('c7n_gcp.output.LogClient')
 @mock.patch('c7n_gcp.output.CloudLoggingHandler')
 def test_gcp_logging(handler, client, request):
+    google_logging = pytest.importorskip('google.cloud.logging')
+
     output = get_log_output(request, 'gcp://')
+    project_id = 'custodian-test'
+    local_session(output.ctx.session_factory).get_default_project.return_value = project_id
     with output:
         assert 1
 
-    handler().transport.flush.assert_called_once()
-    handler().transport.worker.stop.assert_called_once()
+    client.assert_called_once_with(project=project_id)
+    handler.assert_called_once_with(
+        client.return_value,
+        name='custodian-xyz',
+        labels={'policy': 'xyz', 'resource': 'gcp.function'},
+        resource=google_logging.Resource(type='project', labels={'project_id': project_id}),
+    )
+    handler().flush.assert_called_once()
+    handler().close.assert_called_once()
 
     output = get_log_output(request, 'gcp://apples')
     assert output.get_log_group() == 'custodian-apples-xyz'
+
+
+def test_gcp_logging_real_signatures(request):
+    google_logging = pytest.importorskip('google.cloud.logging')
+    google_credentials = pytest.importorskip('google.auth.credentials')
+
+    output = get_log_output(request, 'gcp://')
+    local_session(output.ctx.session_factory).get_default_project.return_value = 'custodian-test'
+
+    def make_client(*args, **kwargs):
+        kwargs.setdefault('credentials', google_credentials.AnonymousCredentials())
+        kwargs.setdefault('_use_grpc', False)
+        return google_logging.Client(*args, **kwargs)
+
+    with mock.patch('c7n_gcp.output.LogClient', side_effect=make_client):
+        with output:
+            handler = output.handler
+            assert handler is not None
+            assert handler.client.project == 'custodian-test'
+            assert handler.name == 'custodian-xyz'
+            assert handler.labels == {'policy': 'xyz', 'resource': 'gcp.function'}
+            assert handler.resource == google_logging.Resource(
+                type='project', labels={'project_id': 'custodian-test'}
+            )
+            assert handler.transport is not None
+
+    assert handler.transport is None
+    assert handler not in logging.getLogger('custodian').handlers
 
 
 @mock.patch('c7n_gcp.output.StorageClient')
