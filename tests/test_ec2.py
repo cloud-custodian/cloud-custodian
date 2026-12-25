@@ -588,6 +588,38 @@ class TestEc2Permissions(BaseTest):
         self.assertEqual(len(resources), 1)
         self.assertTrue('c7n:perm-matches' in resources[0])
 
+    def get_iam_arns(self, *profiles):
+        # profiles are listed as alpha, team/beta, no-role
+        policy = self.load_policy({
+            'name': 'ec2-perm',
+            'resource': 'aws.ec2',
+            'filters': [{
+                'type': 'check-permissions',
+                'match': 'allowed',
+                'actions': ['lambda:CreateFunction']}]},
+            session_factory=self.replay_flight_data('test_ec2_permissions_profile_roles'))
+        arn = 'arn:aws:iam::644160558196:instance-profile/'
+        return policy.resource_manager.filters[0].get_iam_arns([
+            {'IamInstanceProfile': p and {'Arn': arn + p, 'Id': p}} for p in profiles])
+
+    def test_ec2_permissions_profile_without_role(self):
+        self.assertEqual(
+            self.get_iam_arns('no-role', 'alpha'),
+            [None, 'arn:aws:iam::644160558196:role/alpha-role'])
+
+    def test_ec2_permissions_null_profile(self):
+        # config sourced instances have a null profile when none is attached
+        self.assertEqual(
+            self.get_iam_arns(None, 'alpha'),
+            [None, 'arn:aws:iam::644160558196:role/alpha-role'])
+
+    def test_ec2_permissions_role_matches_profile(self):
+        self.assertEqual(
+            self.get_iam_arns('missing', 'team/beta', 'alpha'),
+            [None,
+             'arn:aws:iam::644160558196:role/beta-role',
+             'arn:aws:iam::644160558196:role/alpha-role'])
+
 
 class TestSsm(BaseTest):
 
