@@ -1,0 +1,11 @@
+{
+    "status_code": 200,
+    "data": {
+        "QueueUrls": [
+            "https://queue.amazonaws.com/644160558196/orders",
+            "https://queue.amazonaws.com/644160558196/orders-archive",
+            "https://queue.amazonaws.com/644160558196/payments"
+        ],
+        "ResponseMetadata": {}
+    }
+}

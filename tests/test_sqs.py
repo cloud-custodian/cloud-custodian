@@ -786,6 +786,24 @@ class QueueTests(BaseTest):
         self.assertEqual(len(resources), 1)
         self.assertIn('c7n:AccessAnalysis', resources[0])
 
+    def test_sqs_access_analyzer_all_findings(self):
+        factory = self.replay_flight_data('test_sqs_analyzer_all_findings')
+        self.patch(SQS, "executor_factory", MainThreadExecutor)
+        p = self.load_policy({
+            'name': 'check-sqs',
+            'resource': 'aws.sqs',
+            'filters': [
+                {'not': [{'QueueName': 'orders-archive'}]},
+                {'type': 'iam-analyzer', 'key': 'isPublic', 'value': True}
+            ]
+        }, session_factory=factory)
+        resources = p.run()
+        # The first page has the findings of orders and of orders-archive, which
+        # isn't one of the filtered resources, and the second page has the others.
+        self.assertEqual(
+            {r['QueueName']: [f['id'] for f in r['c7n:AccessAnalysis']] for r in resources},
+            {'orders': ['orders-1', 'orders-2'], 'payments': ['payments-1']})
+
     def test_sqs_has_statement_definition(self):
         session_factory = self.replay_flight_data(
             "test_sqs_has_statement"
