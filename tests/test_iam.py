@@ -4481,6 +4481,20 @@ class CrossAccountChecker(TestCase):
         violations = checker.check(policy)
         self.assertEqual([v["Sid"] for v in violations], ["AllowAllButDeleteBucket"])
 
+    def test_handle_action_case_insensitive(self):
+        """Action names match regardless of case, as they do in IAM."""
+        checker = PolicyChecker({"check_actions": ["sns:Publish"]})
+
+        # The default SNS topic policy uses the upper case prefix
+        for action in ("SNS:Publish", "sns:publish", "SNS:*", ["SNS:Subscribe", "SNS:Pub*"]):
+            s = {"Action": action, "Effect": "Allow", "Principal": "*"}
+            self.assertTrue(checker.handle_action(s), action)
+        self.assertFalse(checker.handle_action({"Action": "SNS:Subscribe"}))
+
+        # Excluding the action in another case still excludes it
+        self.assertFalse(checker.handle_action({"NotAction": "SNS:Publish"}))
+        self.assertTrue(checker.handle_action({"NotAction": "SNS:Subscribe"}))
+
     def test_handle_principal_empty(self):
         """Test handle_principal() with an empty/None Principal value."""
         checker = PolicyChecker({"allowed_accounts": {"123456789012"}})
