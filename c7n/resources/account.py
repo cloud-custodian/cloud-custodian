@@ -1815,7 +1815,9 @@ class EbsEncryption(Filter):
             vf.RelatedIdsExpression = 'KmsKeyId'
             vf.annotate = False
             key = client.get_ebs_default_kms_key_id().get('KmsKeyId')
-            if not vf.process([{'KmsKeyId': key}]):
+            # related filters log the id of a resource whose key does not exist
+            account_id = self.manager.config.account_id
+            if not vf.process([{'account_id': account_id, 'KmsKeyId': key}]):
                 return []
         return resources
 

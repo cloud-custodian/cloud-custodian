@@ -1,0 +1,7 @@
+{
+    "status_code": 200,
+    "data": {
+        "KmsKeyId": "alias/aws/ebs",
+        "ResponseMetadata": {}
+    }
+}

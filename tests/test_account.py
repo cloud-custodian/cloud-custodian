@@ -294,6 +294,23 @@ class AccountTests(BaseTest):
             client.get_ebs_encryption_by_default().get(
                 'EbsEncryptionByDefault'))
 
+    def test_default_ebs_encryption_missing_key(self):
+        factory = self.replay_flight_data('test_account_ebs_encrypt_missing_key')
+        p = self.load_policy({
+            'name': 'account',
+            'resource': 'account',
+            'filters': [{
+                'type': 'default-ebs-encryption',
+                'key': 'alias/aws/ebs',
+                'state': True}]},
+            session_factory=factory)
+        log_output = self.capture_logging('custodian.filters', level=logging.WARNING)
+        resources = p.run()
+        self.assertEqual(resources, [])
+        self.assertIn(
+            'Resource account:644160558196 references non existent Key: alias/aws/ebs',
+            log_output.getvalue())
+
     def test_guard_duty_filter(self):
         factory = self.replay_flight_data('test_account_guard_duty_filter')
         p = self.load_policy({
