@@ -5,6 +5,7 @@ from .common import BaseTest
 import fnmatch
 import os
 import time
+from unittest.mock import MagicMock, call
 
 from c7n.exceptions import PolicyExecutionError
 from c7n.resources.aws import Arn
@@ -735,6 +736,66 @@ class TestEcsContainerInstance(BaseTest):
             "status"
         ]
         self.assertEqual(state, "DRAINING")
+
+    def test_container_instance_set_state_multiple_clusters(self):
+        client = MagicMock()
+        session = MagicMock()
+        session.client.return_value = client
+        p = self.load_policy(
+            {
+                "name": "container-instance-set-state-multi-cluster",
+                "resource": "ecs-container-instance",
+                "actions": [{"type": "set-state", "state": "DRAINING"}],
+            },
+            session_factory=lambda: session,
+        )
+        action = p.resource_manager.actions[0]
+        resources = [
+            {
+                "containerInstanceArn": (
+                    "arn:aws:ecs:us-east-1:644160558196:container-instance/cluster-a/inst-1"
+                ),
+                "c7n:cluster": "cluster-a",
+                "status": "DRAINING",
+            },
+            {
+                "containerInstanceArn": (
+                    "arn:aws:ecs:us-east-1:644160558196:container-instance/cluster-a/inst-2"
+                ),
+                "c7n:cluster": "cluster-a",
+                "status": "ACTIVE",
+            },
+            {
+                "containerInstanceArn": (
+                    "arn:aws:ecs:us-east-1:644160558196:container-instance/cluster-b/inst-3"
+                ),
+                "c7n:cluster": "cluster-b",
+                "status": "ACTIVE",
+            },
+            {
+                "containerInstanceArn": (
+                    "arn:aws:ecs:us-east-1:644160558196:container-instance/cluster-c/inst-4"
+                ),
+                "c7n:cluster": "cluster-c",
+                "status": "DRAINING",
+            },
+        ]
+        action.process(resources)
+        self.assertEqual(
+            client.update_container_instances_state.call_args_list,
+            [
+                call(
+                    cluster="cluster-a",
+                    containerInstances=[resources[1]["containerInstanceArn"]],
+                    status="DRAINING",
+                ),
+                call(
+                    cluster="cluster-b",
+                    containerInstances=[resources[2]["containerInstanceArn"]],
+                    status="DRAINING",
+                ),
+            ],
+        )
 
     def test_ecs_container_instance_subnet(self):
         session_factory = self.replay_flight_data("test_ecs_container_instance_subnet")

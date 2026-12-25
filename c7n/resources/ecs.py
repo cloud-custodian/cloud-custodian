@@ -987,8 +987,7 @@ class SetState(BaseAction):
         for cluster in cluster_map:
             c_instances = [i['containerInstanceArn'] for i in cluster_map[cluster]
                 if i['status'] != self.data.get('state')]
-            results = self.process_cluster(cluster, c_instances)
-            return results
+            self.process_cluster(cluster, c_instances)
 
     def process_cluster(self, cluster, c_instances):
         # Limit on number of container instance that can be updated in a single
