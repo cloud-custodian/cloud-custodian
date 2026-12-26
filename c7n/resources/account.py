@@ -2766,6 +2766,7 @@ class IoTLogging(ValueFilter):
             r[self.annotation_key] = options
 
     def __call__(self, r):
+        return super().__call__(r[self.annotation_key])
 
 def merge_dict(existing, params):
     merged = dict(existing or {})
