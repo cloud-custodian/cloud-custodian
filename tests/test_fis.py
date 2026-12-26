@@ -4,6 +4,45 @@ from .common import BaseTest
 
 
 class TestFIS(BaseTest):
+    def test_fis_get_arns_prefers_resource_arn(self):
+        p = self.load_policy(
+            {"name": "fis-template-arns", "resource": "aws.fis-template"},
+            config={"account_id": "", "region": "us-east-1"},
+        )
+        manager = p.resource_manager
+        arn = "arn:aws:fis:us-east-1:123456789012:experiment-template/EXT3dBw7DdJZ2v8p"
+        self.assertEqual(
+            manager.get_arns(
+                [
+                    {"id": "EXT3dBw7DdJZ2v8p", "arn": arn},
+                    {"id": "EXTfallback1234"},
+                ]
+            ),
+            [
+                arn,
+                "arn:aws:fis:us-east-1::experiment-template/EXTfallback1234",
+            ],
+        )
+
+        p = self.load_policy(
+            {"name": "fis-experiment-arns", "resource": "aws.fis-experiment"},
+            config={"account_id": "", "region": "us-east-1"},
+        )
+        manager = p.resource_manager
+        arn = "arn:aws:fis:us-east-1:123456789012:experiment/EXP2n4ABCdEFgHiJk"
+        self.assertEqual(
+            manager.get_arns(
+                [
+                    {"id": "EXP2n4ABCdEFgHiJk", "arn": arn},
+                    {"id": "EXPfallback1234"},
+                ]
+            ),
+            [
+                arn,
+                "arn:aws:fis:us-east-1::experiment/EXPfallback1234",
+            ],
+        )
+
     def test_fis_delete(self):
         session_factory = self.replay_flight_data('test_fis_delete', region="us-east-2")
         p = self.load_policy(

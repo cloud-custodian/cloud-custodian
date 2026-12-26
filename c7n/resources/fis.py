@@ -36,7 +36,8 @@ class ExperimentTemplate(QueryResourceManager):
     def get_arns(self, resources):
         partition = get_partition(self.region)
         return [
-            "arn:%s:fis:%s:%s:experiment-template/%s"
+            r.get('arn')
+            or "arn:%s:fis:%s:%s:experiment-template/%s"
             % (partition, self.region, self.account_id, r['id'])
             for r in resources
         ]
@@ -112,7 +113,8 @@ class Experiment(QueryResourceManager):
     def get_arns(self, resources):
         partition = get_partition(self.region)
         return [
-            "arn:%s:fis:%s:%s:experiment/%s"
+            r.get('arn')
+            or "arn:%s:fis:%s:%s:experiment/%s"
             % (partition, self.region, self.account_id, r['id'])
             for r in resources
         ]
