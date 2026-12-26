@@ -2219,6 +2219,25 @@ class PeeringConnectionTest(BaseTest):
         self.assertEqual(len(resources), 1)
         self.assertEqual(resources[0]["c7n:CrossAccountViolations"], ["185106417252"])
 
+    def test_peer_cross_account_multiple(self):
+        p = self.load_policy({
+            "name": "cross-account",
+            "resource": "peering-connection",
+            "filters": ["cross-account"]})
+
+        def peer(pid, requester, accepter):
+            return {
+                "VpcPeeringConnectionId": pid,
+                "RequesterVpcInfo": {"OwnerId": requester},
+                "AccepterVpcInfo": {"OwnerId": accepter}}
+
+        resources = p.resource_manager.filter_resources([
+            peer("pcx-1", self.account_id, self.account_id),
+            peer("pcx-2", self.account_id, "185106417252"),
+            peer("pcx-3", "185106417252", self.account_id)])
+        self.assertEqual(
+            [r["VpcPeeringConnectionId"] for r in resources], ["pcx-2", "pcx-3"])
+
     def test_peer_missing_route(self):
         # peer from all routes
         factory = self.replay_flight_data("test_peer_miss_route_filter")
