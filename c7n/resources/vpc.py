@@ -2400,8 +2400,9 @@ class CrossAccountPeer(CrossAccountAccessFilter):
     def process(self, resources, event=None):
         results = []
         accounts = self.get_accounts()
-        owners = map(jmespath_compile, (
-            'AccepterVpcInfo.OwnerId', 'RequesterVpcInfo.OwnerId'))
+        # a tuple, since these are evaluated once per resource
+        owners = tuple(map(jmespath_compile, (
+            'AccepterVpcInfo.OwnerId', 'RequesterVpcInfo.OwnerId')))
 
         for r in resources:
             for o_expr in owners:
