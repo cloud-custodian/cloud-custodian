@@ -2768,9 +2768,17 @@ class IoTLogging(ValueFilter):
     def __call__(self, r):
         return super().__call__(r[self.annotation_key])
 
-
-@actions.register('set-bedrock-model-invocation-logging')
-class SetBedrockModelInvocationLogging(BaseAction):
+def merge_dict(existing, params):
+    merged = dict(existing or {})
+    for key, value in (params or {}).items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_dict(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+    
+    @actions.register('set-bedrock-model-invocation-logging')
+    class SetBedrockModelInvocationLogging(BaseAction):
     """Set Bedrock Model Invocation Logging Configuration on an account.
      https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock/client/put_model_invocation_logging_configuration.html
 
@@ -2796,6 +2804,8 @@ class SetBedrockModelInvocationLogging(BaseAction):
                 resource: account
                 actions:
                   - type: set-bedrock-model-invocation-logging
+
+                  To merge with the current config, set merge to True.
                     enabled: False
     """
 
@@ -2805,20 +2815,27 @@ class SetBedrockModelInvocationLogging(BaseAction):
         'properties': {
             'type': {'enum': ['set-bedrock-model-invocation-logging']},
             'enabled': {'type': 'boolean'},
-            'loggingConfig': {'type': 'object'}
+            'loggingConfig': {'type': 'object'}, 'merge': {'type': 'boolean'}
         },
     }
 
     permissions = ('bedrock:PutModelInvocationLoggingConfiguration',)
+    def get_permissions(self):
+        perms = self.permissions
+        if self.data.get('merge'):
+            perms += ('bedrock:GetModelInvocationLoggingConfiguration',)
+        return perms
     shape = 'PutModelInvocationLoggingConfigurationRequest'
     service = 'bedrock'
 
     def validate(self):
         cfg = dict(self.data)
         enabled = cfg.get('enabled')
+        if cfg.get('merge') and (not enabled or 'loggingConfig' not in cfg): raise PolicyValidationError('merge requires enabled and loggingConfig')
         if enabled:
             cfg.pop('type')
             cfg.pop('enabled')
+            cfg.pop('merge', None)
             return shape_validate(
                 cfg,
                 self.shape,
@@ -2828,6 +2845,11 @@ class SetBedrockModelInvocationLogging(BaseAction):
         client = local_session(self.manager.session_factory).client('bedrock')
         if self.data.get('enabled'):
             params = self.data.get('loggingConfig')
+            if self.data.get('merge'):
+                existing = client.get_model_invocation_logging_configuration().get('loggingConfig', {})
+                params = merge_dict(existing, params)
+                shape_validate({'loggingConfig': params}, self.shape, self.service)
+            
             client.put_model_invocation_logging_configuration(loggingConfig=params)
         else:
             client.delete_model_invocation_logging_configuration()

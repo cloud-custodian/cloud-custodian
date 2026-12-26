@@ -2252,3 +2252,29 @@ class SmsVoiceAccountTest(BaseTest):
         self.assertTrue(limits['TEXT_MESSAGE_MONTHLY_SPEND_LIMIT']['Overridden'])
         self.assertFalse(limits['VOICE_MESSAGE_MONTHLY_SPEND_LIMIT']['Overridden'])
         self.assertFalse(limits['MEDIA_MESSAGE_MONTHLY_SPEND_LIMIT']['Overridden'])
+    def test_bedrock_merge_dict_merges_nested_config(self):
+        from c7n.resources.account import merge_dict
+        existing = {'s3Config': {'s3BucketArn': 'arn:aws:s3:::old', 's3Prefix': 'old/'}, 'textDataDeliveryEnabled': True}
+        params = {'s3Config': {'s3Prefix': 'new/'}}
+        merged = merge_dict(existing, params)
+        self.assertEqual(merged['s3Config']['s3BucketArn'], 'arn:aws:s3:::old')
+        self.assertEqual(merged['s3Config']['s3Prefix'], 'new/')
+        self.assertTrue(merged['textDataDeliveryEnabled'])
+
+    def test_bedrock_merge_needs_enabled_and_logging_config(self):
+        from c7n.resources.account import SetBedrockModelInvocationLogging
+        action = object.__new__(SetBedrockModelInvocationLogging)
+        action.data = {'type': 'set-bedrock-model-invocation-logging', 'merge': True, 'loggingConfig': {}}
+        with self.assertRaises(PolicyValidationError):
+            action.validate()
+        action.data = {'type': 'set-bedrock-model-invocation-logging', 'enabled': True, 'merge': True}
+        with self.assertRaises(PolicyValidationError):
+            action.validate()
+
+    def test_bedrock_merge_adds_get_permission(self):
+        from c7n.resources.account import SetBedrockModelInvocationLogging
+        action = object.__new__(SetBedrockModelInvocationLogging)
+        action.data = {'merge': True}
+        self.assertIn('bedrock:GetModelInvocationLoggingConfiguration', action.get_permissions())
+        action.data = {}
+        self.assertNotIn('bedrock:GetModelInvocationLoggingConfiguration', action.get_permissions())
