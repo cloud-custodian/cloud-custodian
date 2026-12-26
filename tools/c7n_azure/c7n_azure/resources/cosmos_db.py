@@ -30,12 +30,25 @@ from functools import lru_cache
 max_workers = constants.DEFAULT_MAX_THREAD_WORKERS
 log = logging.getLogger('custodian.azure.cosmosdb')
 THROUGHPUT_MULTIPLIER = 100
-PORTAL_IPS = ['104.42.195.92',
-              '40.76.54.131',
-              '52.176.6.30',
-              '52.169.50.45',
-              '52.187.184.26']
+# Azure portal middleware IPs for the Azure public cloud.
+# https://learn.microsoft.com/en-us/azure/cosmos-db/how-to-configure-firewall
+PORTAL_IPS = ['13.91.105.215',
+              '4.210.172.107',
+              '13.88.56.148',
+              '40.91.218.243']
+# Used by the portal before it moved to new infrastructure. Accounts set up
+# before then may still have them, so they still count as portal access.
+LEGACY_PORTAL_IPS = ['104.42.195.92',
+                     '40.76.54.131',
+                     '52.176.6.30',
+                     '52.169.50.45',
+                     '52.187.184.26']
 AZURE_CLOUD_IPS = ['0.0.0.0']  # nosec
+
+
+def _portal_ip_sets(ips):
+    """Return the sets of portal IPs (current or legacy) that are all in ``ips``."""
+    return [set(s) for s in (PORTAL_IPS, LEGACY_PORTAL_IPS) if set(s).issubset(ips)]
 
 
 @resources.register('cosmosdb')
@@ -92,8 +105,8 @@ class CosmosDBFirewallRulesFilter(FirewallRulesFilter):
         parts = set([ipRule['ipAddressOrRange'] for ipRule in ip_rules])
 
         # Exclude magic strings representing Portal and Azure Cloud
-        if set(PORTAL_IPS).issubset(parts):
-            parts = parts - set(PORTAL_IPS)
+        for portal_ips in _portal_ip_sets(parts):
+            parts = parts - portal_ips
         if set(AZURE_CLOUD_IPS).issubset(parts):
             parts = parts - set(AZURE_CLOUD_IPS)
 
@@ -141,7 +154,7 @@ class CosmosFirewallBypassFilter(FirewallBypassFilter):
         if set(AZURE_CLOUD_IPS).issubset(parts):
             result.append('AzureCloud')
 
-        if set(PORTAL_IPS).issubset(parts):
+        if _portal_ip_sets(parts):
             result.append('Portal')
 
         return result
@@ -787,7 +800,7 @@ class CosmosSetFirewallAction(SetFirewallAction):
         if set(AZURE_CLOUD_IPS).issubset(existing_ip):
             existing_bypass.append('AzureCloud')
 
-        if set(PORTAL_IPS).issubset(existing_ip):
+        if _portal_ip_sets(existing_ip):
             existing_bypass.append('Portal')
 
         # If unset, then we put the old values back in to emulate patch behavior
