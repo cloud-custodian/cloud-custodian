@@ -52,7 +52,8 @@ def test_role_permissions_match_any_of():
 def test_role_permissions_match_value_filter():
     granted = {'storage.objects.get', 'storage.objects.list'}
     assert role_permissions_match(granted, {'op': 'intersect', 'value': ['storage.objects.get']})
-    assert not role_permissions_match(granted, {'op': 'intersect', 'value': ['storage.buckets.delete']})
+    assert not role_permissions_match(
+        granted, {'op': 'intersect', 'value': ['storage.buckets.delete']})
 
 
 def test_fetch_role_permissions_predefined():
