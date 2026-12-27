@@ -100,3 +100,56 @@ def test_schema_requires_role_or_permissions():
         validate(
             {'type': 'iam-policy', 'user-role': {'user': 'user:a@example.com'}},
             IamPolicyFilter.schema)
+
+
+def test_filter_matches_bindings_by_role_permissions_and_caches_lookups(monkeypatch):
+    from types import SimpleNamespace
+
+    from c7n_gcp.filters import iampolicy as iampolicy_module
+
+    granted = {
+        'roles/owner': {'resourcemanager.projects.setIamPolicy'},
+        'roles/viewer': {'resourcemanager.projects.get'},
+    }
+    policies = {
+        'proj-with-owner': [
+            {'role': 'roles/owner', 'members': ['serviceAccount:a@example.com']},
+            {'role': 'roles/viewer', 'members': ['serviceAccount:b@example.com']},
+        ],
+        'proj-viewer-only': [
+            {'role': 'roles/viewer', 'members': ['serviceAccount:a@example.com']},
+        ],
+    }
+    lookups = []
+
+    def fake_fetch(session, role):
+        lookups.append(role)
+        return granted.get(role, set())
+
+    client = SimpleNamespace(
+        execute_command=lambda verb, args: {'bindings': policies[args['resource']]})
+    session = SimpleNamespace(client=lambda *args: client)
+    monkeypatch.setattr(iampolicy_module, 'local_session', lambda factory: session)
+    monkeypatch.setattr(iampolicy_module, 'fetch_role_permissions', fake_fetch)
+
+    manager = SimpleNamespace(
+        get_model=lambda: SimpleNamespace(service='cloudresourcemanager', version='v1',
+                                          component='projects'),
+        session_factory=None,
+        resource_type=SimpleNamespace(id='name'))
+
+    f = IamPolicyFilter(
+        {'type': 'iam-policy', 'user-role': {
+            'user': {'op': 'glob', 'value': 'serviceAccount:*'},
+            'role-permissions': {'op': 'intersect',
+                                 'value': ['resourcemanager.projects.setIamPolicy']}}},
+        manager)
+
+    resources = [{'name': 'proj-with-owner'}, {'name': 'proj-viewer-only'}]
+    matched = f.process(resources)
+
+    assert [r['name'] for r in matched] == ['proj-with-owner']
+    assert matched[0]['c7n:matched-iam-bindings'] == [
+        {'role': 'roles/owner', 'member': 'serviceAccount:a@example.com'}]
+    # One lookup per distinct role, not per binding or per resource.
+    assert sorted(lookups) == ['roles/owner', 'roles/viewer']
