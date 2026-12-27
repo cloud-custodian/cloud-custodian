@@ -1,0 +1,99 @@
+# Copyright The Cloud Custodian Authors.
+# SPDX-License-Identifier: Apache-2.0
+import pytest
+from googleapiclient.errors import HttpError
+from jsonschema import validate
+from jsonschema.exceptions import ValidationError
+
+from c7n_gcp.filters.iampolicy import (
+    IamPolicyFilter,
+    fetch_role_permissions,
+    role_permissions_match,
+)
+
+
+class FakeResponse:
+    def __init__(self, status):
+        self.status = status
+        self.reason = 'Not Found'
+
+
+class FakeClient:
+    def __init__(self, roles):
+        self.roles = roles
+
+    def execute_command(self, verb, args):
+        assert verb == 'get'
+        if args['name'] not in self.roles:
+            raise HttpError(FakeResponse(404), b'{"error": "not found"}')
+        return {'includedPermissions': self.roles[args['name']]}
+
+
+class FakeSession:
+    def __init__(self, clients):
+        self.clients = clients
+        self.requested = []
+
+    def client(self, service, version, component):
+        self.requested.append((service, version, component))
+        return self.clients[component]
+
+
+def test_role_permissions_match_any_of():
+    granted = {'resourcemanager.projects.get', 'resourcemanager.projects.setIamPolicy'}
+    assert role_permissions_match(
+        granted, ['resourcemanager.projects.setIamPolicy'])
+    assert not role_permissions_match(granted, ['iam.serviceAccounts.setIamPolicy'])
+    assert not role_permissions_match(set(), ['resourcemanager.projects.setIamPolicy'])
+
+
+def test_role_permissions_match_value_filter():
+    granted = {'storage.objects.get', 'storage.objects.list'}
+    assert role_permissions_match(granted, {'op': 'intersect', 'value': ['storage.objects.get']})
+    assert not role_permissions_match(granted, {'op': 'intersect', 'value': ['storage.buckets.delete']})
+
+
+def test_fetch_role_permissions_predefined():
+    session = FakeSession({
+        'roles': FakeClient({'roles/owner': ['resourcemanager.projects.setIamPolicy']})})
+    perms = fetch_role_permissions(session, 'roles/owner')
+    assert perms == {'resourcemanager.projects.setIamPolicy'}
+    assert session.requested == [('iam', 'v1', 'roles')]
+
+
+def test_fetch_role_permissions_custom_roles():
+    session = FakeSession({
+        'projects.roles': FakeClient({'projects/p1/roles/r1': ['a.b']}),
+        'organizations.roles': FakeClient({'organizations/o1/roles/r2': ['c.d']}),
+    })
+    assert fetch_role_permissions(session, 'projects/p1/roles/r1') == {'a.b'}
+    assert fetch_role_permissions(session, 'organizations/o1/roles/r2') == {'c.d'}
+    assert session.requested == [
+        ('iam', 'v1', 'projects.roles'), ('iam', 'v1', 'organizations.roles')]
+
+
+def test_fetch_role_permissions_deleted_role():
+    session = FakeSession({'roles': FakeClient({})})
+    assert fetch_role_permissions(session, 'roles/gone') == set()
+
+
+def test_schema_role_permissions_only():
+    validate(
+        {'type': 'iam-policy', 'user-role': {
+            'user': 'user:a@example.com',
+            'role-permissions': ['resourcemanager.projects.setIamPolicy']}},
+        IamPolicyFilter.schema)
+
+
+def test_schema_role_and_permissions():
+    schema = IamPolicyFilter.schema
+    user_role = schema['properties']['user-role']
+    assert user_role['oneOf'] == [{'required': ['role']}, {'required': ['role-permissions']}]
+    assert set(user_role['properties']) >= {'user', 'role', 'role-permissions'}
+
+
+def test_schema_requires_role_or_permissions():
+    with pytest.raises(ValidationError):
+        validate(
+            {'type': 'iam-policy', 'user-role': {'user': 'user:a@example.com'}},
+            IamPolicyFilter.schema)

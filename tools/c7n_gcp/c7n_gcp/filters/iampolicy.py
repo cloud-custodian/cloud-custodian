@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import copy
 from c7n.filters.core import Filter, ValueFilter
+from googleapiclient.errors import HttpError
 
 from c7n.utils import local_session, type_schema
 
@@ -19,7 +20,7 @@ class IamPolicyFilter(Filter):
     user_role_schema = {
         'type': 'object',
         'additionalProperties': False,
-        'required': ['user', 'role'],
+        'required': ['user'],
         'properties': {
             'user': {
                 'oneOf': [
@@ -33,8 +34,18 @@ class IamPolicyFilter(Filter):
                     value_filter_schema,
                 ]
             },
+            'role-permissions': {
+                'oneOf': [
+                    {'type': 'array', 'items': {'type': 'string'}},
+                    value_filter_schema,
+                ]
+            },
             'has': {'type': 'boolean'}
-        }
+        },
+        'oneOf': [
+            {'required': ['role']},
+            {'required': ['role-permissions']},
+        ]
     }
 
     schema = type_schema(
@@ -59,11 +70,14 @@ class IamPolicyFilter(Filter):
         if 'user-role' in self.data:
             user_role = self.data['user-role']
             user_spec = user_role['user']
-            role_spec = user_role['role']
+            role_spec = user_role.get('role')
+            role_permissions = user_role.get('role-permissions')
             has = user_role.get('has', True)
 
-            if isinstance(user_spec, dict) or isinstance(role_spec, dict):
-                resources = self._filter_by_user_role_vf(resources, user_spec, role_spec, has)
+            if (isinstance(user_spec, dict) or isinstance(role_spec, dict)
+                    or role_permissions is not None):
+                resources = self._filter_by_user_role_vf(
+                    resources, user_spec, role_spec, has, role_permissions)
             else:
                 op = 'in' if has else 'not-in'
                 userRolePairFilter = IamPolicyUserRolePairFilter(
@@ -73,7 +87,8 @@ class IamPolicyFilter(Filter):
 
         return resources
 
-    def _filter_by_user_role_vf(self, resources, user_spec, role_spec, has):
+    def _filter_by_user_role_vf(
+            self, resources, user_spec, role_spec, has, role_permissions=None):
         """Filter resources using value filter semantics on user and role.
 
         When either ``user`` or ``role`` in the ``user-role`` block is a
@@ -100,19 +115,30 @@ class IamPolicyFilter(Filter):
             user_vf = ValueFilter(dict(user_spec, key='member'), self.manager)
             user_vf.annotate = False
 
+        permissions_cache = {}
         matched_resources = []
         for r in resources:
             iam_policy = client.execute_command('getIamPolicy', self._verb_arguments(r))
             matched_pairs = []
 
             for binding in iam_policy.get('bindings', []):
-                if role_vf is not None:
+                if role_spec is None:
+                    role_matches = True
+                elif role_vf is not None:
                     role_matches = role_vf({'role': binding['role']})
                 else:
                     role_matches = binding['role'] == role_spec
 
                 if not role_matches:
                     continue
+
+                if role_permissions is not None:
+                    granted = permissions_cache.get(binding['role'])
+                    if granted is None:
+                        granted = fetch_role_permissions(session, binding['role'])
+                        permissions_cache[binding['role']] = granted
+                    if not role_permissions_match(granted, role_permissions):
+                        continue
 
                 for member in binding.get('members', []):
                     if user_vf is not None:
@@ -252,3 +278,41 @@ class IamPolicyUserRolePairFilter(ValueFilter):
         :param resource: the same as in `get_resource_params`
         """
         return {identifier: resource[self.manager.resource_type.id]}
+
+
+def role_permissions_match(granted, wanted):
+    """Whether a set of granted permissions satisfies a `role-permissions` spec.
+
+    ``wanted`` is either a list of permission names (matched if the role grants
+    any of them) or a value-filter mapping, evaluated against the sorted list of
+    permissions the role grants.
+    """
+    if isinstance(wanted, dict):
+        vf = ValueFilter(dict(wanted, key='permissions'))
+        vf.annotate = False
+        return bool(vf({'permissions': sorted(granted)}))
+    return bool(set(granted).intersection(wanted))
+
+
+def fetch_role_permissions(session, role):
+    """Return the permissions a role grants, using the IAM API.
+
+    Predefined roles come from ``roles.get``, project and organization custom
+    roles from their respective collections. A role that no longer exists
+    grants nothing rather than failing the whole policy.
+    """
+    if role.startswith('projects/'):
+        component = 'projects.roles'
+    elif role.startswith('organizations/'):
+        component = 'organizations.roles'
+    else:
+        component = 'roles'
+
+    client = session.client('iam', 'v1', component)
+    try:
+        info = client.execute_command('get', {'name': role})
+    except HttpError as e:
+        if e.resp.status == 404:
+            return set()
+        raise
+    return set(info.get('includedPermissions') or ())
