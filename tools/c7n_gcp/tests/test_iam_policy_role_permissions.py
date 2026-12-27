@@ -24,6 +24,8 @@ class FakeClient:
 
     def execute_command(self, verb, args):
         assert verb == 'get'
+        # BASIC omits includedPermissions, so the lookup must ask for FULL.
+        assert args.get('view') == 'FULL'
         if args['name'] not in self.roles:
             raise HttpError(FakeResponse(404), b'{"error": "not found"}')
         return {'includedPermissions': self.roles[args['name']]}
@@ -88,7 +90,7 @@ def test_schema_role_permissions_only():
 def test_schema_role_and_permissions():
     schema = IamPolicyFilter.schema
     user_role = schema['properties']['user-role']
-    assert user_role['oneOf'] == [{'required': ['role']}, {'required': ['role-permissions']}]
+    assert user_role['anyOf'] == [{'required': ['role']}, {'required': ['role-permissions']}]
     assert set(user_role['properties']) >= {'user', 'role', 'role-permissions'}
 
 

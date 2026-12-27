@@ -42,7 +42,7 @@ class IamPolicyFilter(Filter):
             },
             'has': {'type': 'boolean'}
         },
-        'oneOf': [
+        'anyOf': [
             {'required': ['role']},
             {'required': ['role-permissions']},
         ]
@@ -310,7 +310,8 @@ def fetch_role_permissions(session, role):
 
     client = session.client('iam', 'v1', component)
     try:
-        info = client.execute_command('get', {'name': role})
+        # FULL returns includedPermissions; the default BASIC view omits them.
+        info = client.execute_command('get', {'name': role, 'view': 'FULL'})
     except HttpError as e:
         if e.resp.status == 404:
             return set()
