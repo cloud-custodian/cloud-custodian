@@ -18,7 +18,8 @@ from c7n.filters.kms import KmsRelatedFilter
 from c7n.filters.multiattr import MultiAttrFilter
 from c7n.filters.missing import Missing
 from c7n.manager import resources
-from c7n.utils import local_session, type_schema, generate_arn, get_support_region, jmespath_search
+from c7n.utils import (
+    local_session, type_schema, generate_arn, get_support_region, jmespath_search, merge_dict)
 from c7n.query import QueryResourceManager, TypeInfo, DescribeSource
 from c7n.filters import ListItemFilter
 
@@ -2768,21 +2769,21 @@ class IoTLogging(ValueFilter):
     def __call__(self, r):
         return super().__call__(r[self.annotation_key])
 
-def merge_dict(existing, params):
-    merged = dict(existing or {})
-    for key, value in (params or {}).items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = merge_dict(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
-    
-    @actions.register('set-bedrock-model-invocation-logging')
-    class SetBedrockModelInvocationLogging(BaseAction):
+
+@actions.register('set-bedrock-model-invocation-logging')
+class SetBedrockModelInvocationLogging(BaseAction):
     """Set Bedrock Model Invocation Logging Configuration on an account.
      https://boto3.amazonaws.com/v1/documentation/api/latest/reference/services/bedrock/client/put_model_invocation_logging_configuration.html
 
      To delete a configuration, supply enabled to False
+
+     By default the supplied loggingConfig replaces the existing
+     configuration. Set merge to True to merge it into the existing
+     configuration instead, so destinations and delivery settings that
+     are not mentioned are preserved. Nested configs (s3Config,
+     cloudWatchConfig) are merged key by key, with supplied values
+     winning. If no configuration exists yet, merge behaves like a
+     plain set.
 
     :example:
 
@@ -2804,9 +2805,16 @@ def merge_dict(existing, params):
                 resource: account
                 actions:
                   - type: set-bedrock-model-invocation-logging
-
-                  To merge with the current config, set merge to True.
                     enabled: False
+
+              - name: merge-bedrock-model-invocation-logging
+                resource: account
+                actions:
+                  - type: set-bedrock-model-invocation-logging
+                    enabled: True
+                    merge: True
+                    loggingConfig:
+                      imageDataDeliveryEnabled: True
     """
 
     schema = {
@@ -2815,27 +2823,42 @@ def merge_dict(existing, params):
         'properties': {
             'type': {'enum': ['set-bedrock-model-invocation-logging']},
             'enabled': {'type': 'boolean'},
-            'loggingConfig': {'type': 'object'}, 'merge': {'type': 'boolean'}
+            'merge': {'type': 'boolean'},
+            'loggingConfig': {'type': 'object'}
         },
     }
 
     permissions = ('bedrock:PutModelInvocationLoggingConfiguration',)
-    def get_permissions(self):
-        perms = self.permissions
-        if self.data.get('merge'):
-            perms += ('bedrock:GetModelInvocationLoggingConfiguration',)
-        return perms
     shape = 'PutModelInvocationLoggingConfigurationRequest'
     service = 'bedrock'
+
+    def get_permissions(self):
+        if not self.data.get('enabled'):
+            return ('bedrock:DeleteModelInvocationLoggingConfiguration',)
+        perms = list(self.permissions)
+        if self.data.get('merge'):
+            perms.append('bedrock:GetModelInvocationLoggingConfiguration')
+        return perms
 
     def validate(self):
         cfg = dict(self.data)
         enabled = cfg.get('enabled')
-        if cfg.get('merge') and (not enabled or 'loggingConfig' not in cfg): raise PolicyValidationError('merge requires enabled and loggingConfig')
+        if cfg.get('merge') and not enabled:
+            raise PolicyValidationError(
+                'merge is only valid when enabled is True for '
+                'set-bedrock-model-invocation-logging')
         if enabled:
             cfg.pop('type')
             cfg.pop('enabled')
-            cfg.pop('merge', None)
+            if cfg.pop('merge', None):
+                # A partial loggingConfig (e.g. s3Config without
+                # bucketName) is valid input here; the merged result is
+                # shape-validated in process() before it is sent.
+                if not cfg.get('loggingConfig'):
+                    raise PolicyValidationError(
+                        'loggingConfig is required when merge is True for '
+                        'set-bedrock-model-invocation-logging')
+                return
             return shape_validate(
                 cfg,
                 self.shape,
@@ -2844,12 +2867,13 @@ def merge_dict(existing, params):
     def process(self, resources):
         client = local_session(self.manager.session_factory).client('bedrock')
         if self.data.get('enabled'):
-            params = self.data.get('loggingConfig')
+            params = self.data.get('loggingConfig') or {}
             if self.data.get('merge'):
-                existing = client.get_model_invocation_logging_configuration().get('loggingConfig', {})
+                existing = client.get_model_invocation_logging_configuration() \
+                    .get('loggingConfig') or {}
                 params = merge_dict(existing, params)
-                shape_validate({'loggingConfig': params}, self.shape, self.service)
-            
+                shape_validate(
+                    {'loggingConfig': params}, self.shape, self.service)
             client.put_model_invocation_logging_configuration(loggingConfig=params)
         else:
             client.delete_model_invocation_logging_configuration()
