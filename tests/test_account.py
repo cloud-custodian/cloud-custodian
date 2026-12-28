@@ -1869,6 +1869,33 @@ class AccountTests(BaseTest):
                 }
             })
 
+    def test_merge_bedrock_logging_validation_and_permissions(self):
+        # merge only makes sense when enabling with a config to merge
+        for data in (
+                {'enabled': False, 'merge': True,
+                 'loggingConfig': {'textDataDeliveryEnabled': True}},
+                {'enabled': True, 'merge': True}):
+            action = account.SetBedrockModelInvocationLogging(
+                data=dict(data, type='set-bedrock-model-invocation-logging'),
+                manager=mock.MagicMock())
+            with self.assertRaises(PolicyValidationError):
+                action.validate()
+        delete = account.SetBedrockModelInvocationLogging(
+            data={'type': 'set-bedrock-model-invocation-logging',
+                  'enabled': False},
+            manager=mock.MagicMock())
+        self.assertEqual(
+            delete.get_permissions(),
+            ('bedrock:DeleteModelInvocationLoggingConfiguration',))
+        plain = account.SetBedrockModelInvocationLogging(
+            data={'type': 'set-bedrock-model-invocation-logging',
+                  'enabled': True,
+                  'loggingConfig': {'textDataDeliveryEnabled': True}},
+            manager=mock.MagicMock())
+        self.assertEqual(
+            plain.get_permissions(),
+            ['bedrock:PutModelInvocationLoggingConfiguration'])
+
     def test_ec2_metadata_defaults(self):
 
         factory = self.replay_flight_data("test_ec2_metadata_defaults")
