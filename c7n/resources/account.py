@@ -2780,10 +2780,12 @@ class SetBedrockModelInvocationLogging(BaseAction):
      By default the supplied loggingConfig replaces the existing
      configuration. Set merge to True to merge it into the existing
      configuration instead, so destinations and delivery settings that
-     are not mentioned are preserved. Nested configs (s3Config,
-     cloudWatchConfig) are merged key by key, with supplied values
-     winning. If no configuration exists yet, merge behaves like a
-     plain set.
+     are not mentioned are preserved. An s3Config block supplied in
+     the policy replaces the existing block as a whole, so an old
+     keyPrefix is not carried over to a new bucket; the same applies
+     to cloudWatchConfig.largeDataDeliveryS3Config. Other keys are
+     merged, with supplied values winning. If no configuration exists
+     yet, merge behaves like a plain set.
 
     :example:
 
@@ -2872,6 +2874,17 @@ class SetBedrockModelInvocationLogging(BaseAction):
                 existing = client.get_model_invocation_logging_configuration() \
                     .get('loggingConfig') or {}
                 params = merge_dict(existing, params)
+                # S3 blocks replace as a whole (see docstring), they
+                # are not merged key by key like the other settings.
+                supplied = self.data.get('loggingConfig') or {}
+                if 's3Config' in supplied:
+                    params['s3Config'] = supplied['s3Config']
+                supplied_cw = supplied.get('cloudWatchConfig') or {}
+                if 'largeDataDeliveryS3Config' in supplied_cw:
+                    cw = dict(params.get('cloudWatchConfig') or {})
+                    cw['largeDataDeliveryS3Config'] = \
+                        supplied_cw['largeDataDeliveryS3Config']
+                    params['cloudWatchConfig'] = cw
                 shape_validate(
                     {'loggingConfig': params}, self.shape, self.service)
             client.put_model_invocation_logging_configuration(loggingConfig=params)
