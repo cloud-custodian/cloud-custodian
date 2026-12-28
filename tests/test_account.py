@@ -1832,6 +1832,7 @@ class AccountTests(BaseTest):
                 'textDataDeliveryEnabled': True,
                 'cloudWatchConfig': {
                     'logGroupName': 'existing-group',
+                    'roleArn': 'arn:aws:iam::123456789012:role/bedrock',
                     'largeDataDeliveryS3Config': {
                         'bucketName': 'old-bucket',
                         'keyPrefix': 'old/'
@@ -1861,6 +1862,7 @@ class AccountTests(BaseTest):
                 'textDataDeliveryEnabled': True,
                 'cloudWatchConfig': {
                     'logGroupName': 'existing-group',
+                    'roleArn': 'arn:aws:iam::123456789012:role/bedrock',
                     'largeDataDeliveryS3Config': {
                         'bucketName': 'new-bucket'
                     }
