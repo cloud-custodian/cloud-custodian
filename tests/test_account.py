@@ -1825,6 +1825,48 @@ class AccountTests(BaseTest):
                 's3Config': {'bucketName': 'central-logs'}
             })
 
+    def test_merge_bedrock_cloudwatch_s3_block_replaces(self):
+        client = mock.MagicMock()
+        client.get_model_invocation_logging_configuration.return_value = {
+            'loggingConfig': {
+                'textDataDeliveryEnabled': True,
+                'cloudWatchConfig': {
+                    'logGroupName': 'existing-group',
+                    'largeDataDeliveryS3Config': {
+                        'bucketName': 'old-bucket',
+                        'keyPrefix': 'old/'
+                    }
+                }
+            }
+        }
+        action = account.SetBedrockModelInvocationLogging(
+            data={
+                'type': 'set-bedrock-model-invocation-logging',
+                'enabled': True,
+                'merge': True,
+                'loggingConfig': {
+                    'cloudWatchConfig': {
+                        'largeDataDeliveryS3Config': {
+                            'bucketName': 'new-bucket'
+                        }
+                    }
+                }
+            },
+            manager=mock.MagicMock())
+        with mock.patch.object(account, 'local_session') as local:
+            local.return_value.client.return_value = client
+            action.process([{'account_id': '123456789012'}])
+        client.put_model_invocation_logging_configuration.assert_called_once_with(
+            loggingConfig={
+                'textDataDeliveryEnabled': True,
+                'cloudWatchConfig': {
+                    'logGroupName': 'existing-group',
+                    'largeDataDeliveryS3Config': {
+                        'bucketName': 'new-bucket'
+                    }
+                }
+            })
+
     def test_ec2_metadata_defaults(self):
 
         factory = self.replay_flight_data("test_ec2_metadata_defaults")
