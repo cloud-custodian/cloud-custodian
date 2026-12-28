@@ -1728,7 +1728,10 @@ class AccountTests(BaseTest):
                         "merge": True,
                         "loggingConfig": {
                             "imageDataDeliveryEnabled": True,
-                            "s3Config": {"keyPrefix": "merged/"}
+                            "s3Config": {
+                                "bucketName": "test-bedrock-1",
+                                "keyPrefix": "merged/"
+                            }
                         }
                     }
                 ]
@@ -1742,8 +1745,8 @@ class AccountTests(BaseTest):
         self.assertEqual(len(resources), 1)
         client = local_session(factory).client('bedrock')
         configuration = client.get_model_invocation_logging_configuration()
-        # text delivery and the bucket come from the existing config,
-        # image delivery and the key prefix from the policy
+        # text delivery comes from the existing config, image
+        # delivery and the whole s3 block from the policy
         self.assertEqual(
             configuration['loggingConfig'],
             {
@@ -1788,6 +1791,38 @@ class AccountTests(BaseTest):
                     'bucketName': 'existing-bucket',
                     'keyPrefix': 'logging/'
                 }
+            })
+
+    def test_merge_bedrock_s3_block_replaces_as_whole(self):
+        # changing only the bucket must not carry the old keyPrefix
+        # over to the new bucket
+        client = mock.MagicMock()
+        client.get_model_invocation_logging_configuration.return_value = {
+            'loggingConfig': {
+                'textDataDeliveryEnabled': True,
+                's3Config': {
+                    'bucketName': 'team-logs',
+                    'keyPrefix': 'team-a/'
+                }
+            }
+        }
+        action = account.SetBedrockModelInvocationLogging(
+            data={
+                'type': 'set-bedrock-model-invocation-logging',
+                'enabled': True,
+                'merge': True,
+                'loggingConfig': {
+                    's3Config': {'bucketName': 'central-logs'}
+                }
+            },
+            manager=mock.MagicMock())
+        with mock.patch.object(account, 'local_session') as local:
+            local.return_value.client.return_value = client
+            action.process([{'account_id': '123456789012'}])
+        client.put_model_invocation_logging_configuration.assert_called_once_with(
+            loggingConfig={
+                'textDataDeliveryEnabled': True,
+                's3Config': {'bucketName': 'central-logs'}
             })
 
     def test_ec2_metadata_defaults(self):
