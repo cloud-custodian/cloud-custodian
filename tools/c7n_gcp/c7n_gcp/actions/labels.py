@@ -201,8 +201,8 @@ class LabelDelayedAction(BaseLabelAction):
         'mark-for-op',
         label={'type': 'string'},
         msg={'type': 'string'},
-        days={'type': 'number', 'minimum': 0, 'exclusiveMinimum': False},
-        hours={'type': 'number', 'minimum': 0, 'exclusiveMinimum': False},
+        days={'type': 'number', 'minimum': 0},
+        hours={'type': 'number', 'minimum': 0},
         tz={'type': 'string'},
         op={'type': 'string'}
     )
@@ -217,8 +217,8 @@ class LabelDelayedAction(BaseLabelAction):
         msg_tmpl = self.data.get('msg', self.default_template)
 
         op = self.data.get('op', 'stop')
-        days = self.data.get('days', 0)
-        hours = self.data.get('hours', 0)
+        days = self.data.get('days')
+        hours = self.data.get('hours')
         action_date = self.generate_timestamp(days, hours)
 
         self.label = self.data.get('label', DEFAULT_TAG)
@@ -241,11 +241,11 @@ class LabelDelayedAction(BaseLabelAction):
 
     def generate_timestamp(self, days, hours):
         n = datetime.now(tz=self.tz)
-        if days is None or hours is None:
+        if days is None and hours is None:
             # maintains default value of days being 4 if nothing is provided
             days = 4
-        action_date = (n + timedelta(days=days, hours=hours))
-        if hours > 0:
+        action_date = (n + timedelta(days=days or 0, hours=hours or 0))
+        if hours:
             action_date_string = action_date.strftime('%Y_%m_%d__%H_%M')
         else:
             action_date_string = action_date.strftime('%Y_%m_%d__0_0')

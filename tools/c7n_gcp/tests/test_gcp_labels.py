@@ -1,5 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+from datetime import datetime, timedelta
+
 from gcp_common import BaseTest
 
 from c7n.filters import FilterValidationError
@@ -142,6 +144,32 @@ class LabelDelayedActionTest(BaseTest):
                  'op': 'no-such-op'}
             ]))
 
+
+    def test_mark_for_op_defaults_to_four_days(self):
+        # The docstring, and the guard in generate_timestamp, both say that a
+        # mark-for-op with neither days nor hours marks the resource four days
+        # out. Passing 0 as the default in __init__ made that guard dead code
+        # and marked the resource for immediate action instead.
+        p = self.load_policy(get_policy([
+            {'type': 'mark-for-op', 'op': 'stop'}]))
+        action = p.resource_manager.actions[0]
+
+        expected = (
+            datetime.now(tz=action.tz) + timedelta(days=4)
+        ).strftime('%Y_%m_%d__0_0')
+
+        self.assertEqual(action.msg, 'resource_policy-stop-{}'.format(expected))
+
+    def test_mark_for_op_explicit_zero_is_immediate(self):
+        # An explicit zero is a request for immediate action and must keep
+        # working after the default above is restored.
+        p = self.load_policy(get_policy([
+            {'type': 'mark-for-op', 'op': 'stop', 'days': 0, 'hours': 0}]))
+        action = p.resource_manager.actions[0]
+
+        expected = datetime.now(tz=action.tz).strftime('%Y_%m_%d__0_0')
+
+        self.assertEqual(action.msg, 'resource_policy-stop-{}'.format(expected))
 
 class LabelActionFilterTest(BaseTest):
 
