@@ -1,6 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 from gcp_common import BaseTest
+from unittest import mock
 
 from c7n.filters import FilterValidationError
 
@@ -165,6 +166,48 @@ class LabelActionFilterTest(BaseTest):
                 {'type': 'marked-for-op',
                  'op': 'no-such-op'}
             ]))
+
+    def test_marked_for_op_uses_the_configured_timezone(self):
+        # A label stamped with Tokyo's date must be read in Tokyo time. At
+        # 2026-12-29T23:30Z it is already the 30th in Tokyo, so a resource
+        # marked for the 30th is due there, while the host clock in UTC still
+        # reads the 29th.
+        from datetime import datetime as real_datetime, timezone
+
+        class FrozenDatetime(real_datetime):
+            @classmethod
+            def now(cls, tz=None):
+                instant = cls(2026, 12, 29, 23, 30, tzinfo=timezone.utc)
+                return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+        p = self.load_policy(get_policy(None, [
+            {'type': 'marked-for-op', 'op': 'stop', 'tz': 'Asia/Tokyo'}]))
+        f = p.resource_manager.filters[0]
+        resource = {
+            'name': 'vm1',
+            'labels': {'custodian_status': 'resource_policy-stop-2026_12_30__0_0'}}
+
+        with mock.patch('c7n_gcp.filters.labels.datetime', FrozenDatetime):
+            self.assertEqual(f.process([resource]), [resource])
+
+    def test_marked_for_op_does_not_match_before_the_day_in_the_configured_zone(self):
+        from datetime import datetime as real_datetime, timezone
+
+        class FrozenDatetime(real_datetime):
+            @classmethod
+            def now(cls, tz=None):
+                instant = cls(2026, 12, 29, 0, 30, tzinfo=timezone.utc)
+                return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+        p = self.load_policy(get_policy(None, [
+            {'type': 'marked-for-op', 'op': 'stop', 'tz': 'Asia/Tokyo'}]))
+        f = p.resource_manager.filters[0]
+        resource = {
+            'name': 'vm1',
+            'labels': {'custodian_status': 'resource_policy-stop-2026_12_30__0_0'}}
+
+        with mock.patch('c7n_gcp.filters.labels.datetime', FrozenDatetime):
+            self.assertEqual(f.process([resource]), [])
 
     def test_parse(self):
         p = self.load_policy(get_policy(None, [{"type": "marked-for-op", "op": "detach-disks"}]))
