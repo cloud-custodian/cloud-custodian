@@ -144,7 +144,6 @@ class LabelDelayedActionTest(BaseTest):
                  'op': 'no-such-op'}
             ]))
 
-
     def test_mark_for_op_defaults_to_four_days(self):
         # The docstring, and the guard in generate_timestamp, both say that a
         # mark-for-op with neither days nor hours marks the resource four days
@@ -170,6 +169,7 @@ class LabelDelayedActionTest(BaseTest):
         expected = datetime.now(tz=action.tz).strftime('%Y_%m_%d__0_0')
 
         self.assertEqual(action.msg, 'resource_policy-stop-{}'.format(expected))
+
 
 class LabelActionFilterTest(BaseTest):
 
