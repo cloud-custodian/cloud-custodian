@@ -402,8 +402,10 @@ class ServiceClient:
         if self._use_cached_http:
             # Cleanup code may clear thread-local state; only reuse a non-null
             # cached handle so we don't pass None as the request transport.
+            # It sends the credentials it was built with, so one left behind by
+            # an earlier session on this thread can't be reused either.
             cached_http = getattr(self._local, 'http', None)
-            if cached_http is not None:
+            if cached_http is not None and cached_http.credentials is self._credentials:
                 return cached_http
         if self._http_replay is not None:
             # httplib2 instance is not thread safe

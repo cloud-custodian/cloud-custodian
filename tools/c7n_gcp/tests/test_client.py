@@ -7,6 +7,7 @@ import google.auth
 import pytest
 
 from c7n_gcp.client import (
+    LOCAL_THREAD,
     Session,
     get_workspace_customer,
     get_workspace_subject,
@@ -126,3 +127,18 @@ def test_clients_without_scopes_are_unaffected(monkeypatch):
     client = session.client('compute', 'v1', 'instances')
     assert client._credentials is session._credentials
     assert client._use_cached_http is True
+
+
+def test_cached_http_is_not_shared_between_sessions(monkeypatch):
+    """Sessions on one thread, e.g. one per project, keep their own credentials."""
+    monkeypatch.setattr(LOCAL_THREAD, 'http', None, raising=False)
+    first = service_account_session()
+    second = service_account_session()
+
+    first_http = first.client('compute', 'v1', 'instances').http
+    assert first_http.credentials is first._credentials
+    # clients of one session share the http object
+    assert first.client('container', 'v1', 'projects').http is first_http
+
+    second_http = second.client('compute', 'v1', 'instances').http
+    assert second_http.credentials is second._credentials
