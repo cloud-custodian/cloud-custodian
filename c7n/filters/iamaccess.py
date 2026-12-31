@@ -157,15 +157,22 @@ class PolicyChecker:
                 excluded = s['NotAction']
                 excluded = isinstance(excluded, str) and (excluded,) or excluded
                 return any(
-                    not any(fnmatch.fnmatch(a, e) for e in excluded)
+                    not any(self._action_matches(a, e) for e in excluded)
                     for a in self.check_actions)
             actions = s.get('Action')
             actions = isinstance(actions, str) and (actions,) or actions
             for a in actions:
-                if fnmatch.filter(self.check_actions, a):
+                if any(self._action_matches(c, a) for c in self.check_actions):
                     return True
             return False
         return True
+
+    @staticmethod
+    def _action_matches(action, pattern):
+        # Action names are case insensitive, the default SNS topic policy
+        # grants SNS:Publish for example.
+        # https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_elements_action.html
+        return fnmatch.fnmatchcase(action.lower(), pattern.lower())
 
     def handle_effect(self, s):
         if s['Effect'] == 'Allow':
