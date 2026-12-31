@@ -226,7 +226,8 @@ class ModifyVpcSecurityGroupsAction(Action):
                 if reason['reason'] == 'SecurityGroupMismatch':
                     return list(reason['security-groups'])
         elif 'all' in target_group_ids:
-            return rgroups
+            # copy, the caller removes these from rgroups while iterating
+            return list(rgroups)
         return target_group_ids
 
     def get_groups(self, resources):
