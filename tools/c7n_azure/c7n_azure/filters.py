@@ -8,7 +8,7 @@ from abc import ABCMeta, abstractmethod
 from concurrent.futures import as_completed
 from datetime import timedelta
 
-from azure.mgmt.costmanagement.models import (QueryAggregation,
+from azure.mgmt.costmanagement.models import (ExportType, QueryAggregation,
                                               QueryComparisonExpression,
                                               QueryDataset, QueryDefinition,
                                               QueryFilter, QueryGrouping,
@@ -1213,6 +1213,7 @@ class CostFilter(ValueFilter):
     """
 
     preset_timeframes = [i.value for i in TimeframeType if i.value != 'Custom']
+    cost_types = [ExportType.ACTUAL_COST.value, ExportType.AMORTIZED_COST.value]
 
     schema = type_schema('cost',
         rinherit=ValueFilter.schema,
@@ -1224,7 +1225,8 @@ class CostFilter(ValueFilter):
                     {'enum': preset_timeframes},
                     {"type": "number", "minimum": 1}
                 ]
-            }
+            },
+            'cost-type': {'enum': cost_types}
         })
 
     schema_alias = True
@@ -1302,7 +1304,7 @@ class CostFilter(ValueFilter):
             timeframe = 'Custom'
             time_period = QueryTimePeriod(from_property=start_time, to=end_time)
 
-        definition = QueryDefinition(type='ActualCost',
+        definition = QueryDefinition(type=self.data.get('cost-type', ExportType.ACTUAL_COST.value),
                                      timeframe=timeframe,
                                      time_period=time_period,
                                      dataset=dataset)
