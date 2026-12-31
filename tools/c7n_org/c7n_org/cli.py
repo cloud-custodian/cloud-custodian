@@ -14,6 +14,7 @@ import sys
 import shlex
 import re
 import copy
+from functools import partial
 
 import multiprocessing
 from concurrent.futures import (
@@ -45,7 +46,7 @@ from c7n.resources import load_available, load_resources
 from c7n.schema import StructureParser
 from c7n.utils import (
     CONN_CACHE, dumps, filter_empty, format_string_values, get_partition, get_partition_region,
-    get_policy_provider, join_output_path)
+    get_policy_provider, join_output_path, reset_session_cache)
 
 from c7n_org.utils import environ, account_tags
 from c7n_org import orgaccounts
@@ -352,6 +353,8 @@ def filter_policies(policies_config, tags, policies, resource, not_policies=None
 
 
 def report_account(account, region, policies_config, output_path, cache_path, debug):
+    # workers are reused across accounts, the session cache is only keyed by region
+    reset_session_cache()
     output_path = os.path.join(output_path, account['name'], region)
     cache_path = os.path.join(cache_path, "%s-%s.cache" % (account['name'], region))
 
@@ -362,9 +365,15 @@ def report_account(account, region, policies_config, output_path, cache_path, de
         account_id=account['account_id'], metrics_enabled=False,
         cache=cache_path, log_group=None, profile=None, external_id=None)
 
+    env_vars = {}
+
     if account.get('role'):
-        config['assume_role'] = account['role']
-        config['external_id'] = account.get('external_id')
+        if isinstance(account['role'], str):
+            config['assume_role'] = account['role']
+            config['external_id'] = account.get('external_id')
+        elif output_path.startswith('s3://'):
+            env_vars.update(
+                _get_env_creds(account, get_session(account, 'custodian', region), region))
     elif account.get('profile'):
         config['profile'] = account['profile']
 
@@ -381,12 +390,15 @@ def report_account(account, region, policies_config, output_path, cache_path, de
             delta = timedelta(days=1)
             begin_date = datetime.now() - delta
 
-            policy_records = record_set(
-                p.session_factory,
-                p.ctx.output.config['netloc'],
-                strip_output_path(p.ctx.output.config['path'], p.name),
-                begin_date
-            )
+            # read with the credentials that run_account writes the output with, a
+            # single role is not assumed, the last role of a list is in env_vars
+            with environ(**env_vars):
+                policy_records = record_set(
+                    partial(p.session_factory, assume=False),
+                    p.ctx.output.config['netloc'],
+                    strip_output_path(p.ctx.output.config['path'], p.name),
+                    begin_date
+                )
         else:
             policy_records = fs_record_set(p.ctx.log_dir, p.name)
 

@@ -8,8 +8,9 @@ import botocore.session
 import pytest
 import yaml
 
+from c7n import credentials
 from c7n.testing import TestUtils
-from c7n.utils import get_partition
+from c7n.utils import get_partition, local_session
 from click.testing import CliRunner
 
 from c7n_org import cli as org
@@ -185,6 +186,72 @@ class OrgTest(TestUtils):
         self.assertEqual(
             log_output.getvalue().strip(),
             "Policy resource counts Counter({'compute': 96, 'serverless': 48})")
+
+    def test_report_account_s3_credentials(self):
+        # reports read from s3 with the credentials that wrote the output,
+        # not with the role of the target account.
+        policies = {'policies': [{'name': 'compute', 'resource': 'aws.ec2'}]}
+        sessions = []
+
+        def record_set(session_factory, bucket, key_prefix, start_date):
+            sessions.append(local_session(session_factory))
+            return [{'InstanceId': 'i-123'}]
+
+        self.patch(org, 'record_set', record_set)
+        assumed_session = mock.MagicMock()
+        self.patch(credentials, 'assumed_session', assumed_session)
+        self.patch(credentials, 'Session', lambda **kw: mock.MagicMock(**kw))
+
+        for account in (
+            {'name': 'dev', 'account_id': '112233445566',
+             'role': 'arn:aws:iam::112233445566:role/foobar'},
+            {'name': 'qa', 'account_id': '002244668899', 'profile': 'qa'},
+            {'name': 'prod', 'account_id': '998877665544', 'profile': 'prod'},
+        ):
+            records = org.report_account(
+                account, 'us-east-1', policies, 's3://central/logs', self.get_temp_dir(), False)
+            self.assertEqual([r['account'] for r in records], [account['name']])
+
+        assumed_session.assert_not_called()
+        self.assertEqual([s.profile_name for s in sessions], [None, 'qa', 'prod'])
+
+    def test_report_account_s3_role_chain(self):
+        # with a list of roles run_account writes with the last role
+        policies = {'policies': [{'name': 'compute', 'resource': 'aws.ec2'}]}
+        roles = ['arn:aws:iam::998877665544:role/hop',
+                 'arn:aws:iam::112233445566:role/foobar']
+        account = {
+            'name': 'dev', 'account_id': '112233445566', 'provider': 'aws', 'role': roles}
+        keys = []
+
+        def assumed_session(role, *args, **kw):
+            session = mock.MagicMock()
+            session._session.get_credentials.return_value = mock.MagicMock(
+                access_key=role, secret_key='secret', token='token')
+            return session
+
+        def record_set(session_factory, bucket, key_prefix, start_date):
+            keys.append(local_session(session_factory).get_credentials().access_key)
+            return [{'InstanceId': 'i-123'}]
+
+        assume = mock.MagicMock(side_effect=assumed_session)
+        self.patch(org, 'assumed_session', assume)
+        self.patch(org, 'record_set', record_set)
+        self.change_environment(
+            AWS_ACCESS_KEY_ID='base', AWS_SECRET_ACCESS_KEY='secret')
+
+        records = org.report_account(
+            account, 'us-east-1', policies, 's3://central/logs', self.get_temp_dir(), False)
+        self.assertEqual([r['account'] for r in records], ['dev'])
+        self.assertEqual(keys, [roles[-1]])
+        self.assertEqual([c.args[0] for c in assume.call_args_list], roles)
+        self.assertEqual(os.environ['AWS_ACCESS_KEY_ID'], 'base')
+
+        # local output needs no credentials
+        assume.reset_mock()
+        org.report_account(
+            account, 'us-east-1', policies, self.get_temp_dir(), self.get_temp_dir(), False)
+        assume.assert_not_called()
 
     def test_filter_policies(self):
         d = {'policies': [
