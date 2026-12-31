@@ -31,12 +31,14 @@ DEFAULT_REGION = 'us-east-1'
 log = logging.getLogger('custodian.cli')
 
 
-def _default_options(p, exclude=[]):
+def _default_options(p, exclude=None):
     """ Add basic options ot the subparser.
 
     `exclude` is a list of options to exclude from the default set.
     e.g.: ['region', 'log-group']
     """
+    if exclude is None:
+        exclude = []
     provider = p.add_argument_group(
         "provider", "AWS account information, defaults per the aws cli")
 

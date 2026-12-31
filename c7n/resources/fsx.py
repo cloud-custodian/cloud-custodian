@@ -654,7 +654,9 @@ class ConsecutiveBackups(Filter):
     permissions = ('fsx:DescribeBackups', 'fsx:DescribeVolumes',)
     annotation = 'c7n:FSxBackups'
 
-    def describe_backups(self, client, name=None, filters=[]):
+    def describe_backups(self, client, name=None, filters=None):
+        if filters is None:
+            filters = []
         desc_backups = []
         try:
             paginator = client.get_paginator('describe_backups')
