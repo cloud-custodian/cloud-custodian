@@ -200,6 +200,23 @@ def _get_attr_schema():
     return attr_schema
 
 
+def _with_on_error(schema):
+    if not isinstance(schema, dict):
+        return schema
+    copied = None
+    if 'properties' in schema:
+        copied = dict(schema)
+        props = dict(schema['properties'])
+        props.setdefault('on-error', {'enum': ['skip', 'drop']})
+        copied['properties'] = props
+    for comb in ('oneOf', 'anyOf', 'allOf'):
+        if comb in schema and isinstance(schema[comb], list):
+            if copied is None:
+                copied = dict(schema)
+            copied[comb] = [_with_on_error(item) for item in schema[comb]]
+    return copied if copied is not None else schema
+
+
 def get_default_definitions(resource_defs):
     return {
         'resources': resource_defs,
@@ -251,9 +268,9 @@ def get_default_definitions(resource_defs):
         },
         'actions': {},
         'filters': {
-            'value': ValueFilter.schema,
-            'event': EventFilter.schema,
-            'reduce': ReduceFilter.schema,
+            'value': _with_on_error(ValueFilter.schema),
+            'event': _with_on_error(EventFilter.schema),
+            'reduce': _with_on_error(ReduceFilter.schema),
             # Shortcut form of value filter as k=v
             'valuekv': {
                 'type': 'object',
@@ -465,14 +482,15 @@ def process_resource(
             filter_refs.append({'$ref': '#/definitions/filters/event'})
         elif f.schema_alias:
             filter_alias = "%s.%s" % (provider_name, filter_name)
+            filter_schema = _with_on_error(f.schema)
             if filter_alias in definitions['filters']:
-                assert definitions['filters'][filter_alias] == f.schema, "Schema mismatch on filter w/ schema alias" # NOQA
+                assert definitions['filters'][filter_alias] == filter_schema, "Schema mismatch on filter w/ schema alias" # NOQA
             else:
-                definitions['filters'][filter_alias] = f.schema
+                definitions['filters'][filter_alias] = filter_schema
             filter_refs.append({'$ref': '#/definitions/filters/%s' % filter_alias})
             continue
         else:
-            r['filters'][filter_name] = f.schema
+            r['filters'][filter_name] = _with_on_error(f.schema)
             filter_refs.append(
                 {'$ref': '#/definitions/resources/%s/filters/%s' % (
                     type_name, filter_name)})

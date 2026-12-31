@@ -680,3 +680,31 @@ class SchemaTest(BaseTest):
                 for err in validate(data, validator.schema)
             )
             self.assertEqual(failed, expect_failure)
+
+    def test_filter_on_error_schema(self):
+        load_resources(('aws.ec2',))
+        for mode, expect_error in (('skip', False), ('drop', False), ('invalid', True)):
+            data = {
+                "policies": [
+                    {
+                        "name": "on-error-schema",
+                        "resource": "ec2",
+                        "filters": [
+                            {
+                                "type": "value",
+                                "key": "State.Name",
+                                "value": "running",
+                                "on-error": mode,
+                            },
+                            {
+                                "type": "ebs",
+                                "key": "Encrypted",
+                                "value": False,
+                                "on-error": mode,
+                            },
+                        ],
+                    }
+                ]
+            }
+            errors = validate(data)
+            self.assertEqual(bool(errors), expect_error)
