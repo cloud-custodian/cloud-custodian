@@ -309,8 +309,14 @@ class Delete(BaseAction):
 
     schema = type_schema('delete', force={'type': 'boolean'})
     permissions = ('route53:DeleteHostedZone',)
+    force_permissions = ('route53:ListResourceRecordSets', 'route53:ChangeResourceRecordSets')
     keys = (
         'Name', 'Type', 'TTL', 'SetIdentifier', 'Region', 'AliasTarget', 'ResourceRecords')
+
+    def get_permissions(self):
+        if self.data.get('force'):
+            return self.permissions + self.force_permissions
+        return self.permissions
 
     def process(self, hosted_zones):
         client = local_session(self.manager.session_factory).client('route53')

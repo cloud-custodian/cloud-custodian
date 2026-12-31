@@ -309,7 +309,7 @@ class SetMonitoring(Action):
         required=('config',))
 
     shape = 'UpdateMonitoringRequest'
-    permissions = ('kafka:UpdateClusterConfiguration',)
+    permissions = ('kafka:UpdateMonitoring',)
 
     def validate(self):
         attrs = dict(self.data.get('config', {}))

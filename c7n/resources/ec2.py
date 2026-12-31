@@ -2144,7 +2144,9 @@ class SetInstanceProfile(BaseAction):
 
     permissions = (
         'ec2:AssociateIamInstanceProfile',
+        'ec2:DescribeIamInstanceProfileAssociations',
         'ec2:DisassociateIamInstanceProfile',
+        'ec2:ReplaceIamInstanceProfileAssociation',
         'iam:PassRole')
 
     valid_origin_states = ('running', 'pending', 'stopped', 'stopping')

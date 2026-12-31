@@ -173,6 +173,11 @@ class Delete(BaseAction):
 
     permissions = ('rds:DeleteDBCluster',)
 
+    def get_permissions(self):
+        if self.data.get('delete-instances', True):
+            return self.permissions + ('rds:DeleteDBInstance',)
+        return self.permissions
+
     def process(self, clusters):
         skip = self.data.get('skip-snapshot', False)
         delete_instances = self.data.get('delete-instances', True)
