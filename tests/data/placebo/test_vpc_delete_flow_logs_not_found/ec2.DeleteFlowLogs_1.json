@@ -1,0 +1,18 @@
+{
+    "status_code": 400,
+    "data": {
+        "Error": {
+            "Code": "InvalidFlowLogId.NotFound",
+            "Message": "These flow log ids in the input list are not found: [TotalCount: 1] fl-061d3f3b816da485e"
+        },
+        "ResponseMetadata": {
+            "HTTPStatusCode": 400,
+            "HTTPHeaders": {
+                "connection": "close",
+                "date": "Fri, 02 Nov 2018 21:48:53 GMT",
+                "server": "AmazonEC2"
+            },
+            "RetryAttempts": 0
+        }
+    }
+}

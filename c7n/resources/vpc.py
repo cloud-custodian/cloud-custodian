@@ -3322,7 +3322,7 @@ class SetFlowLogs(BaseAction):
             if e.response['Error']['Code'] in log_err_codes:
                 self.log.exception(
                     'Exception: %s: %s',
-                    op.response['Error']['Message'])
+                    op.__name__, e.response['Error']['Message'])
             else:
                 raise
 

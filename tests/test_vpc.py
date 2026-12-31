@@ -4361,6 +4361,31 @@ class FlowLogsTest(BaseTest):
         ]
         self.assertFalse(logs)
 
+    def test_vpc_delete_flow_logs_not_found(self):
+        # InvalidFlowLogId.NotFound is a tolerated error for delete, it
+        # should be logged rather than raised.
+        session_factory = self.replay_flight_data("test_vpc_delete_flow_logs_not_found")
+        p = self.load_policy(
+            {
+                "name": "c7n-delete-vpc-flow-logs-not-found",
+                "resource": "aws.vpc",
+                "filters": [
+                    {"tag:Name": "FlowLogTest"},
+                    {"type": "flow-logs", "enabled": True},
+                ],
+                "actions": [{"type": "set-flow-log", "state": False}],
+            },
+            session_factory=session_factory,
+        )
+        log_output = self.capture_logging("custodian.actions", level=logging.ERROR)
+        resources = p.run()
+        self.assertEqual(len(resources), 1)
+        self.assertEqual(resources[0]["VpcId"], "vpc-d2d616b5")
+        self.assertIn(
+            "delete_flow_logs: These flow log ids in the input list are not found",
+            log_output.getvalue(),
+        )
+
     def test_vpc_set_flow_logs_maxaggrinterval(self):
         session_factory = self.replay_flight_data("test_vpc_set_flow_logs_maxaggrinterval")
         p = self.load_policy(
