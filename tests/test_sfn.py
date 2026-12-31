@@ -171,3 +171,36 @@ class TestStepFunction(BaseTest):
         resources = p.run()
         self.assertEqual(len(resources), 1)
         self.assertEqual(resources[0]['name'], 'test-c7n')
+
+    def test_sfn_activity_kms_multiple_aliases(self):
+        # The activity's key has two aliases: alias/test/sfn/primary (listed
+        # first) and alias/test/sfn/encrypted. An alias filter should match
+        # on any of them, not just the first.
+        # https://github.com/cloud-custodian/cloud-custodian/issues/9883
+        session_factory = self.replay_flight_data('test_sfn_activity_kms_multiple_aliases')
+        cases = [
+            ({'value': 'alias/test/sfn/encrypted'}, 1),
+            ({'value': 'alias/test/sfn/primary'}, 1),
+            ({'value': 'alias/test/sfn/other'}, 0),
+            ({'op': 'regex', 'value': '^alias/test/sfn/enc.*$'}, 1),
+            ({'op': 'in', 'value': ['alias/test/sfn/encrypted', 'alias/other']}, 1),
+            ({'op': 'ne', 'value': 'alias/test/sfn/encrypted'}, 0),
+            ({'op': 'not-in', 'value': ['alias/test/sfn/encrypted']}, 0),
+            ({'op': 'ne', 'value': 'alias/test/sfn/other'}, 1),
+        ]
+        for extra, expected in cases:
+            with self.subTest(**extra):
+                p = self.load_policy(
+                    {
+                        'name': 'test-sfn-activity-kms-multiple-aliases',
+                        'resource': 'sfn-activity',
+                        'filters': [
+                            {'type': 'kms-key', 'key': 'c7n:AliasName', **extra}
+                        ]
+                    },
+                    session_factory=session_factory
+                )
+                resources = p.run()
+                self.assertEqual(len(resources), expected)
+                if expected:
+                    self.assertEqual(resources[0]['name'], 'test-c7n')
