@@ -136,4 +136,5 @@ ResourceMap = {
     "azure.entraid-named-location": "c7n_azure.resources.entraid_named_locations.EntraIDNamedLocation", # noqa
     "azure.entraid-application": "c7n_azure.resources.entraid_application.EntraIDApplication", # noqa
     "azure.entraid-service-principal": "c7n_azure.resources.entraid_application.EntraIDServicePrincipal", # noqa
+    "azure.entraid-user-registration-details": "c7n_azure.resources.entraid_user_registration_details.EntraIDUserRegistrationDetails", # noqa
 }
