@@ -13,7 +13,7 @@ from c7n.testing import mock_datetime_now
 from c7n.exceptions import PolicyValidationError, ClientError
 from c7n.resources import ec2
 from c7n.resources.ec2 import actions, EC2QueryParser
-from c7n import tags, utils
+from c7n import deprecated, tags, utils
 
 from .common import BaseTest
 
@@ -2542,6 +2542,75 @@ class TestLaunchTemplate(BaseTest):
             [('lt-0a49586208137d8de', '1'), ('lt-0877401c93c294001', '3')])
         self.assertEqual(len(resources), 1)
         self.assertEqual(resources[0]['LaunchTemplateId'], good_lt_id)
+
+    def test_launch_template_version_tag_actions_deprecated(self):
+        note = ("action has been deprecated (use the aws.launch-template "
+                "resource to tag the parent launch template)")
+        actions = {
+            'auto-tag-user': {'tag': 'Owner'},
+            'copy-related-tag': {
+                'resource': 'aws.ec2', 'key': 'InstanceId', 'tags': '*'},
+            'mark-for-op': {'tag': 'custodian', 'op': 'notify', 'days': 1},
+            'normalize-tag': {'key': 'Env', 'action': 'lower'},
+            'remove-tag': {'tags': ['Env']},
+            'rename-tag': {'old_key': 'env', 'new_key': 'Env'},
+            'tag': {'key': 'Env', 'value': 'dev'},
+            'tag-trim': {'space': 1},
+        }
+        registry = self.load_policy({
+            'name': 'lt-versions',
+            'resource': 'aws.launch-template-version'}
+        ).resource_manager.action_registry
+        # catches a new tag action that isn't covered by the deprecation
+        self.assertEqual(
+            {registry.get(k).type for k in registry.keys()
+             if 'tag' in k or 'mark' in k}, set(actions))
+        for name, params in actions.items():
+            for resource, expected in (
+                    ('aws.launch-template-version', [f"{name}: {note}"]),
+                    ('aws.launch-template', [])):
+                with self.subTest(action=name, resource=resource):
+                    data = {
+                        'name': 'lt-tag', 'resource': resource,
+                        'actions': [dict(params, type=name)]}
+                    if name == 'auto-tag-user':
+                        data['mode'] = {
+                            'type': 'cloudtrail', 'role': 'custodian',
+                            'events': [{
+                                'source': 'ec2.amazonaws.com',
+                                'event': 'CreateLaunchTemplate',
+                                'ids': 'responseElements.x'}]}
+                    p = self.load_policy(data)
+                    self.assertEqual(
+                        [str(d) for d in p.resource_manager.get_deprecations()],
+                        expected)
+
+    def test_launch_template_version_tag_aliases_deprecated(self):
+        for alias, name, params in (
+                ('mark', 'tag', {'key': 'Env', 'value': 'dev'}),
+                ('unmark', 'remove-tag', {'tags': ['Env']}),
+                ('untag', 'remove-tag', {'tags': ['Env']})):
+            with self.subTest(alias=alias):
+                p = self.load_policy({
+                    'name': 'lt-tag',
+                    'resource': 'aws.launch-template-version',
+                    'actions': [dict(params, type=alias)]})
+                report = deprecated.report(p)
+                self.assertEqual(len(report.resource), 1)
+                self.assertIn(
+                    f"{name}: action has been deprecated", str(report.resource[0]))
+                # the existing alias deprecation is still reported
+                self.assertEqual(
+                    [str(d) for d in report.actions],
+                    [f"{name}: alias '{alias}' has been deprecated"])
+
+    def test_launch_template_version_no_deprecations(self):
+        p = self.load_policy({
+            'name': 'lt-versions',
+            'resource': 'aws.launch-template-version',
+            'actions': [{'type': 'put-metric', 'key': 'VersionNumber',
+                         'namespace': 'test', 'metric_name': 'versions'}]})
+        self.assertFalse(deprecated.report(p))
 
 
 class TestEC2LaunchTemplate(BaseTest):

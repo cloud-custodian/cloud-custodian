@@ -29,7 +29,7 @@ import c7n.filters.vpc as net_filters
 import c7n.filters.iamrole as iam_filters
 
 from c7n.manager import resources
-from c7n import query, utils
+from c7n import deprecated, query, utils
 from c7n.tags import coalesce_copy_user_tags
 from c7n.utils import type_schema, filter_empty, jmespath_search, jmespath_compile, QueryParser
 
@@ -2411,6 +2411,18 @@ class InstanceAttribute(ValueFilter):
 
 @resources.register('launch-template-version')
 class LaunchTemplate(query.QueryResourceManager):
+    """EC2 launch template versions, one record per version.
+
+    Tags live on the launch template rather than on its versions, so the
+    tag actions on this resource are deprecated. Use ``aws.launch-template``
+    to filter launch templates by tag and to tag them.
+    """
+
+    tag_actions = frozenset((
+        'auto-tag-user', 'copy-related-tag', 'mark-for-op', 'normalize-tag',
+        'remove-tag', 'rename-tag', 'tag', 'tag-trim'))
+    tag_action_deprecation = deprecated.action(
+        "use the aws.launch-template resource to tag the parent launch template")
 
     class resource_type(query.TypeInfo):
         id = 'LaunchTemplateId'
@@ -2424,6 +2436,13 @@ class LaunchTemplate(query.QueryResourceManager):
         filter_type = 'list'
         arn_type = "launch-template"
         cfn_type = "AWS::EC2::LaunchTemplate"
+
+    def get_deprecations(self):
+        # The tag action classes are shared with every other ec2 resource,
+        # so flag their use here rather than on the actions themselves.
+        return super().get_deprecations() + [
+            deprecated.Context(f"{a.type}:", self.tag_action_deprecation)
+            for a in self.actions if a.type in self.tag_actions]
 
     def augment(self, resources):
         client = utils.local_session(
