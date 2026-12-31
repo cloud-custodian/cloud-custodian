@@ -4,15 +4,18 @@ from datetime import datetime
 import re
 
 from concurrent.futures import as_completed
+from botocore.exceptions import ClientError
 from dateutil.tz import tzutc
 from dateutil.parser import parse
 
 from c7n.actions import (
     ActionRegistry, BaseAction, ModifyVpcSecurityGroupsAction)
+from c7n.exceptions import PolicyValidationError
 from c7n.filters import FilterRegistry, AgeFilter, Filter
 from c7n.filters.core import ComparableVersion
 import c7n.filters.vpc as net_filters
 from c7n.filters.kms import KmsRelatedFilter
+from c7n.filters.offhours import OffHour, OnHour
 from c7n.manager import resources
 from c7n.query import QueryResourceManager, TypeInfo, DescribeSource, ConfigSource
 from c7n.tags import universal_augment
@@ -26,6 +29,7 @@ filters = FilterRegistry('elasticache.filters')
 actions = ActionRegistry('elasticache.actions')
 
 TTYPE = re.compile('cache.t1')
+RESTORE_PREFIX = 'c7n:restore:'
 
 
 class ElastiCacheQueryParser(QueryParser):
@@ -96,6 +100,9 @@ class ElastiCacheCluster(QueryResourceManager):
         'describe': DescribeElastiCache,
         'config': ConfigSource
     }
+
+
+filters.register('offhour', OffHour)
 
 
 @filters.register('security-group')
@@ -274,10 +281,28 @@ class UpgradeAvailable(Filter):
 
 @actions.register('delete')
 class DeleteElastiCacheCluster(BaseAction):
-    """Action to delete an elasticache cluster
+    """Delete an ElastiCache cluster or all members of a replication group.
 
-    To prevent unwanted deletion of elasticache clusters, it is recommended
-    to include a filter
+    Use a filter to limit which clusters are deleted. Set ``copy-restore-info``
+    to tag the cluster or replication group with the settings needed to restore
+    its final snapshot. This requires a standalone VPC cache or all members of
+    a non-sharded replication group. AUTH tokens, Outposts and
+    standalone at-rest encryption are unsupported. Tagging failures stop deletion.
+
+    :example:
+
+    .. code-block:: yaml
+
+            policies:
+              - name: elasticache-offhours-delete
+                resource: aws.cache-cluster
+                filters:
+                  - type: offhour
+                    default_tz: et
+                    offhour: 20
+                actions:
+                  - type: delete
+                    copy-restore-info: true
 
     :example:
 
@@ -298,12 +323,32 @@ class DeleteElastiCacheCluster(BaseAction):
     """
 
     schema = type_schema(
-        'delete', **{'skip-snapshot': {'type': 'boolean'}})
-    permissions = ('elasticache:DeleteCacheCluster',
+        'delete', **{'skip-snapshot': {'type': 'boolean'},
+                     'copy-restore-info': {'type': 'boolean'}})
+    permissions = ('elasticache:DeleteCacheCluster', 'elasticache:DescribeReplicationGroups',
                    'elasticache:DeleteReplicationGroup')
+
+    def validate(self):
+        if self.data.get('skip-snapshot') and self.data.get('copy-restore-info'):
+            raise PolicyValidationError("skip-snapshot conflicts with copy-restore-info")
+        return self
+
+    def get_permissions(self):
+        permissions = self.permissions
+        if not self.data.get('skip-snapshot'):
+            permissions += ('elasticache:CreateSnapshot',)
+        if self.data.get('copy-restore-info'):
+            permissions += ('elasticache:AddTagsToResource',)
+        return permissions
 
     def process(self, clusters):
         skip = self.data.get('skip-snapshot', False)
+        copy_info = self.data.get('copy-restore-info', False)
+
+        def final_snapshot_name(identifier):
+            name = snapshot_identifier('Final', identifier)
+            return name.lower() if copy_info else name
+
         client = local_session(
             self.manager.session_factory).client('elasticache')
 
@@ -322,24 +367,26 @@ class DeleteElastiCacheCluster(BaseAction):
         for cluster in clusters_to_delete:
             params = {'CacheClusterId': cluster['CacheClusterId']}
             if _cluster_eligible_for_snapshot(cluster) and not skip:
-                params['FinalSnapshotIdentifier'] = snapshot_identifier(
-                    'Final', cluster['CacheClusterId'])
+                params['FinalSnapshotIdentifier'] = final_snapshot_name(cluster['CacheClusterId'])
                 self.log.debug(
                     "Taking final snapshot of %s", cluster['CacheClusterId'])
             else:
                 self.log.debug(
                     "Skipping final snapshot of %s", cluster['CacheClusterId'])
+            if copy_info and not self.copy_restore_info(
+                    client, cluster, params.get('FinalSnapshotIdentifier')):
+                continue
             client.delete_cache_cluster(**params)
             self.log.info(
                 'Deleted ElastiCache cluster: %s',
                 cluster['CacheClusterId'])
 
-        cacheClusterIds = set([c["CacheClusterId"] for c in clusters])
+        by_id = {c["CacheClusterId"]: c for c in clusters}
         for replication_group in replication_groups_to_delete:
             # NOTE don't delete the group if it's not empty
             rg = client.describe_replication_groups(
                 ReplicationGroupId=replication_group)["ReplicationGroups"][0]
-            if not all(cluster in cacheClusterIds for cluster in rg["MemberClusters"]):
+            if not all(cluster in by_id for cluster in rg["MemberClusters"]):
                 # NOTE mark members for better presentation on notifications
                 for c in clusters:
                     if c.get("ReplicationGroupId") == replication_group:
@@ -350,13 +397,54 @@ class DeleteElastiCacheCluster(BaseAction):
             params = {'ReplicationGroupId': replication_group,
                       'RetainPrimaryCluster': False}
             if not skip:
-                params['FinalSnapshotIdentifier'] = snapshot_identifier(
-                    'Final', replication_group)
+                params['FinalSnapshotIdentifier'] = final_snapshot_name(replication_group)
+            if copy_info:
+                member = by_id[rg['MemberClusters'][0]]
+                if not self.copy_restore_info(
+                        client, member, params.get('FinalSnapshotIdentifier'), rg):
+                    continue
             client.delete_replication_group(**params)
 
             self.log.info(
                 'Deleted ElastiCache replication group: %s',
                 replication_group)
+
+    def copy_restore_info(self, client, cluster, snapshot_name, group=None):
+        source = group or cluster
+        if not snapshot_name or not _cluster_eligible_for_restore(cluster, group):
+            self.log.warning("Skipping unsupported cache %s for snapshot restore",
+                             cluster['CacheClusterId'])
+            return False
+
+        info = {
+            'SnapshotName': snapshot_name,
+            'SecurityGroupIds': ' '.join(g['SecurityGroupId'] for g in cluster['SecurityGroups']),
+            'TransitEncryptionEnabled': source.get('TransitEncryptionEnabled', False),
+        }
+        for key in ('NetworkType', 'IpDiscovery', 'TransitEncryptionMode'):
+            if source.get(key):
+                info[key] = source[key]
+        if group:
+            # A final snapshot may identify only the primary, even for a group.
+            info.update(
+                ReplicationGroupId=group['ReplicationGroupId'],
+                ReplicationGroupDescription=group['Description'],
+                MultiAZEnabled=group['MultiAZ'] == 'enabled',
+                AutomaticFailoverEnabled=group['AutomaticFailover'] == 'enabled',
+                AtRestEncryptionEnabled=group['AtRestEncryptionEnabled'],
+                SnapshotRetentionLimit=group['SnapshotRetentionLimit'],
+                NumCacheClusters=len(group['MemberClusters']),
+                UserGroupIds=' '.join(group.get('UserGroupIds', ())),
+                KmsKeyId=group.get('KmsKeyId', ''))
+            if group.get('SnapshotWindow'):
+                info['SnapshotWindow'] = group['SnapshotWindow']
+        else:
+            info['CacheClusterId'] = cluster['CacheClusterId']
+
+        self.manager.retry(
+            client.add_tags_to_resource, ResourceName=source['ARN'],
+            Tags=[{'Key': RESTORE_PREFIX + k, 'Value': str(v)} for k, v in info.items()])
+        return True
 
     def fetch_global_ds_rpgs(self):
         rpgs = self.manager.get_resource_manager('elasticache-group').resources(augment=False)
@@ -479,6 +567,9 @@ class ElastiCacheSnapshot(QueryResourceManager):
         return universal_augment(self, resources)
 
 
+ElastiCacheSnapshot.filter_registry.register('onhour', OnHour)
+
+
 @ElastiCacheSnapshot.filter_registry.register('age')
 class ElastiCacheSnapshotAge(AgeFilter):
     """Filters elasticache snapshots based on their age (in days)
@@ -502,7 +593,8 @@ class ElastiCacheSnapshotAge(AgeFilter):
 
     date_attribute = 'dummy'
 
-    def get_resource_date(self, snapshot):
+    @staticmethod
+    def get_resource_date(snapshot):
         """ Override superclass method as there is no single snapshot date attribute.
         """
         def to_datetime(v):
@@ -512,9 +604,168 @@ class ElastiCacheSnapshotAge(AgeFilter):
                 v = v.replace(tzinfo=tzutc())
             return v
 
-        # Return the earliest of the node snaphot creation times.
-        return min([to_datetime(ns['SnapshotCreateTime'])
-                    for ns in snapshot['NodeSnapshots']])
+        times = [n.get('SnapshotCreateTime') for n in snapshot.get('NodeSnapshots', ())]
+        if times and all(times):
+            return min(map(to_datetime, times))
+
+
+def _restore_tags(snapshot):
+    return {t['Key'].removeprefix(RESTORE_PREFIX): t['Value']
+            for t in snapshot.get('Tags', ()) if t['Key'].startswith(RESTORE_PREFIX)}
+
+
+@ElastiCacheSnapshot.filter_registry.register('latest')
+class LatestSnapshot(Filter):
+    """Return the latest snapshot per source, including automatic backups by default."""
+
+    schema = type_schema('latest', automatic={'type': 'boolean'})
+    permissions = ('elasticache:DescribeSnapshots',)
+
+    def process(self, resources, event=None):
+        if not self.data.get('automatic', True):
+            resources = [s for s in resources if s['SnapshotSource'] == 'manual']
+
+        latest = {}
+        untagged = {}
+        # An undated snapshot may still be creating. It blocks older backups.
+        pending = datetime.max.replace(tzinfo=tzutc())
+        for s in resources:
+            tags = _restore_tags(s)
+            cluster = s.get('CacheClusterId')
+            group = s.get('ReplicationGroupId') or tags.get('ReplicationGroupId')
+            key = ('group', group) if group else ('cluster', cluster)
+            date = ElastiCacheSnapshotAge.get_resource_date(s) or pending
+            if key not in latest or date > latest[key][0]:
+                latest[key] = (date, s)
+            if not group and cluster and not tags.get('CacheClusterId'):
+                untagged[cluster] = max(date, untagged.get(cluster, date))
+
+        # Only compare a group's latest snapshot with backups of that same primary.
+        results = []
+        for key, (date, s) in latest.items():
+            missing = untagged.get(s.get('CacheClusterId'))
+            if key[0] == 'group' and missing and missing >= date:
+                continue
+            if date != pending:
+                results.append(s)
+        return results
+
+
+@ElastiCacheSnapshot.action_registry.register('restore')
+class RestoreSnapshot(BaseAction):
+    """Restore an ElastiCache cluster or replication group from a final snapshot.
+
+    Delete the cache with ``copy-restore-info`` enabled to save restore settings
+    as tags. Use ``latest`` with ``automatic: false`` before schedule or tag
+    filters so they cannot hide newer backups. Use ``restore_options`` to
+    override create parameters except ``SnapshotName``.
+    Log delivery is not restored automatically. Configure it via ``restore_options``.
+
+    :example:
+
+    .. code-block:: yaml
+
+            policies:
+              - name: elasticache-onhours-restore
+                resource: aws.cache-snapshot
+                filters:
+                  - type: latest
+                    automatic: false
+                  - type: onhour
+                    default_tz: et
+                    onhour: 7
+                actions:
+                  - restore
+    """
+
+    schema = type_schema('restore', restore_options={'type': 'object'})
+    permissions = ('elasticache:CreateCacheCluster', 'elasticache:CreateReplicationGroup',
+                   'elasticache:AddTagsToResource')
+    restore_keys = {'SecurityGroupIds', 'TransitEncryptionEnabled'}
+    group_keys = {
+        'ReplicationGroupId', 'ReplicationGroupDescription', 'NumCacheClusters',
+        'MultiAZEnabled', 'AutomaticFailoverEnabled', 'AtRestEncryptionEnabled',
+        'SnapshotRetentionLimit', 'KmsKeyId', 'UserGroupIds'}
+    snapshot_keys = (
+        'SnapshotName', 'Engine', 'EngineVersion', 'CacheNodeType', 'Port',
+        'CacheParameterGroupName', 'CacheSubnetGroupName', 'PreferredMaintenanceWindow',
+        'AutoMinorVersionUpgrade', 'SnapshotRetentionLimit', 'SnapshotWindow')
+
+    def validate(self):
+        if not any(isinstance(f, LatestSnapshot) for f in self.manager.filters):
+            raise PolicyValidationError("cache-snapshot restore requires a top-level latest filter")
+        if 'SnapshotName' in self.data.get('restore_options', {}):
+            raise PolicyValidationError("restore_options cannot override SnapshotName")
+        return self
+
+    def process(self, resources):
+        client = local_session(self.manager.session_factory).client('elasticache')
+        error = None
+        for s in resources:
+            if s['SnapshotStatus'] != 'available' or s['SnapshotSource'] != 'manual':
+                continue
+            tags = _restore_tags(s)
+            if tags.get('SnapshotName') != s['SnapshotName']:
+                continue
+            group = s.get('ReplicationGroupId')
+            if group and group != tags.get('ReplicationGroupId'):
+                self.log.warning("Restore group mismatch on snapshot %s", s['SnapshotName'])
+                continue
+            keys = self.group_keys if 'ReplicationGroupId' in tags else {'CacheClusterId'}
+            if not set(tags).issuperset(self.restore_keys | keys):
+                self.log.warning("Missing restore tags on snapshot %s", s['SnapshotName'])
+                continue
+            try:
+                params = self.get_restore_params(s, tags)
+            except (KeyError, ValueError):
+                self.log.warning("Invalid restore tags on snapshot %s", s['SnapshotName'])
+                continue
+            params.update(self.data.get('restore_options', {}))
+            try:
+                if 'ReplicationGroupId' in tags:
+                    self.manager.retry(client.create_replication_group, **params,
+                                       ignore_err_codes=('ReplicationGroupAlreadyExists',))
+                else:
+                    self.manager.retry(client.create_cache_cluster, **params,
+                                       ignore_err_codes=('CacheClusterAlreadyExists',))
+            except ClientError as e:
+                error = e
+                self.log.warning("Error restoring cache from snapshot %s: %s",
+                                 s['SnapshotName'], e)
+        if error:
+            raise error
+
+    def get_restore_params(self, snapshot, tags):
+        params = {k: snapshot[k] for k in self.snapshot_keys if k in snapshot}
+        params['Tags'] = [t for t in snapshot['Tags']
+                          if not t['Key'].startswith((RESTORE_PREFIX, 'aws:'))]
+        params['SecurityGroupIds'] = tags['SecurityGroupIds'].split()
+        if snapshot.get('TopicArn'):
+            params['NotificationTopicArn'] = snapshot['TopicArn']
+        params.update({k: tags[k] for k in ('NetworkType', 'IpDiscovery') if k in tags})
+        boolean = {'True': True, 'False': False}
+        params['TransitEncryptionEnabled'] = boolean[tags['TransitEncryptionEnabled']]
+        if 'ReplicationGroupId' not in tags:
+            params.update(CacheClusterId=tags['CacheClusterId'], NumCacheNodes=1)
+            if snapshot.get('PreferredAvailabilityZone'):
+                params['PreferredAvailabilityZone'] = snapshot['PreferredAvailabilityZone']
+            return params
+
+        params.update(
+            ReplicationGroupId=tags['ReplicationGroupId'],
+            ReplicationGroupDescription=tags['ReplicationGroupDescription'],
+            SnapshotRetentionLimit=int(tags['SnapshotRetentionLimit']),
+            NumCacheClusters=int(tags['NumCacheClusters']))
+        for key in ('MultiAZEnabled', 'AutomaticFailoverEnabled', 'AtRestEncryptionEnabled'):
+            params[key] = boolean[tags[key]]
+        for key in ('SnapshotWindow', 'KmsKeyId', 'TransitEncryptionMode'):
+            if tags.get(key):
+                params[key] = tags[key]
+        if tags['UserGroupIds']:
+            params['UserGroupIds'] = tags['UserGroupIds'].split()
+        if snapshot.get('DataTiering') == 'enabled':
+            params['DataTieringEnabled'] = True
+        return params
 
 
 @ElastiCacheSnapshot.action_registry.register('delete')
@@ -668,6 +919,21 @@ def _cluster_eligible_for_snapshot(cluster):
         cluster['Engine'] != 'memcached' and not
         TTYPE.match(cluster['CacheNodeType'])
     )
+
+
+def _cluster_eligible_for_restore(cluster, group):
+    if not _cluster_eligible_for_snapshot(cluster) or cluster['CacheClusterStatus'] != 'available':
+        return False
+    if not cluster.get('SecurityGroups') or cluster.get('PreferredOutpostArn'):
+        return False
+    source = group or cluster
+    if source.get('AuthTokenEnabled'):
+        return False
+    if not group:
+        return not cluster.get('AtRestEncryptionEnabled')
+    return (group['Status'] == 'available' and not group.get('ClusterEnabled', True)
+            and group.get('ClusterMode') != 'compatible'
+            and not group.get('MemberClustersOutpostArns'))
 
 
 @resources.register('elasticache-group')
