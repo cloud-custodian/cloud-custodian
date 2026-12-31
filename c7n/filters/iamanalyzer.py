@@ -67,6 +67,11 @@ class AccessAnalyzer(ValueFilter):
         return results
 
     def get_findings(self, client, analyzer_arn, resources):
+        # imported here because c7n.query imports the filters
+        from c7n.query import RetryPageIterator
+
+        paginator = client.get_paginator('list_findings')
+        paginator.PAGE_ITERATOR_CLS = RetryPageIterator
         for resource_set in chunks(
                 zip(self.manager.get_arns(resources), resources),
                 20):
@@ -76,11 +81,14 @@ class AccessAnalyzer(ValueFilter):
                 'resource': {'contains': list(resource_set)},
                 'resourceType': {'eq': [self.manager.resource_type.cfn_type]}
             }
-            for finding in self.manager.retry(
-                    client.list_findings,
-                    analyzerArn=analyzer_arn, filter=filters).get('findings', ()):
-                r = resource_set[finding['resource']]
-                r.setdefault(self.analysis_annotation, []).append(finding)
+            for finding in paginator.paginate(
+                    analyzerArn=analyzer_arn,
+                    filter=filters).build_full_result().get('findings', ()):
+                # contains matches parts of an arn, so this can be a finding of
+                # another resource, whose name starts with the name of this one.
+                r = resource_set.get(finding['resource'])
+                if r is not None:
+                    r.setdefault(self.analysis_annotation, []).append(finding)
 
     def get_analyzer(self, client):
         if self.data.get('analyzer'):

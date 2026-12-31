@@ -1,0 +1,99 @@
+{
+    "status_code": 200,
+    "data": {
+        "findings": [
+            {
+                "action": [
+                    "sqs:SendMessage"
+                ],
+                "analyzedAt": {
+                    "__class__": "datetime",
+                    "year": 2020,
+                    "month": 5,
+                    "day": 30,
+                    "hour": 16,
+                    "minute": 17,
+                    "second": 55,
+                    "microsecond": 0
+                },
+                "condition": {},
+                "createdAt": {
+                    "__class__": "datetime",
+                    "year": 2020,
+                    "month": 4,
+                    "day": 19,
+                    "hour": 19,
+                    "minute": 52,
+                    "second": 19,
+                    "microsecond": 0
+                },
+                "id": "orders-1",
+                "isPublic": true,
+                "principal": {
+                    "AWS": "*"
+                },
+                "resource": "arn:aws:sqs:us-east-1:644160558196:orders",
+                "resourceOwnerAccount": "644160558196",
+                "resourceType": "AWS::SQS::Queue",
+                "status": "ACTIVE",
+                "updatedAt": {
+                    "__class__": "datetime",
+                    "year": 2020,
+                    "month": 4,
+                    "day": 19,
+                    "hour": 19,
+                    "minute": 52,
+                    "second": 19,
+                    "microsecond": 0
+                }
+            },
+            {
+                "action": [
+                    "sqs:SendMessage"
+                ],
+                "analyzedAt": {
+                    "__class__": "datetime",
+                    "year": 2020,
+                    "month": 5,
+                    "day": 30,
+                    "hour": 16,
+                    "minute": 17,
+                    "second": 55,
+                    "microsecond": 0
+                },
+                "condition": {},
+                "createdAt": {
+                    "__class__": "datetime",
+                    "year": 2020,
+                    "month": 4,
+                    "day": 19,
+                    "hour": 19,
+                    "minute": 52,
+                    "second": 19,
+                    "microsecond": 0
+                },
+                "id": "orders-archive-1",
+                "isPublic": true,
+                "principal": {
+                    "AWS": "*"
+                },
+                "resource": "arn:aws:sqs:us-east-1:644160558196:orders-archive",
+                "resourceOwnerAccount": "644160558196",
+                "resourceType": "AWS::SQS::Queue",
+                "status": "ACTIVE",
+                "updatedAt": {
+                    "__class__": "datetime",
+                    "year": 2020,
+                    "month": 4,
+                    "day": 19,
+                    "hour": 19,
+                    "minute": 52,
+                    "second": 19,
+                    "microsecond": 0
+                }
+            }
+        ],
+        "nextToken": "page-2",
+        "ResponseMetadata": {}
+    }
+}
