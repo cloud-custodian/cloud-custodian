@@ -1,0 +1,10 @@
+{
+    "data": {
+        "AccountAliases": [
+            "custodian-skunk-works"
+        ],
+        "IsTruncated": false,
+        "ResponseMetadata": {}
+    },
+    "status_code": 200
+}

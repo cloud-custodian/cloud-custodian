@@ -1714,6 +1714,188 @@ class AccountTests(BaseTest):
             ]
         )
 
+    def test_merge_bedrock_model_invocation_logging(self):
+        factory = self.replay_flight_data(
+            "test_merge_bedrock_model_invocation_logging")
+        p = self.load_policy(
+            {
+                "name": "merge-bedrock-model-invocation-logging",
+                "resource": "account",
+                "actions": [
+                    {
+                        "type": "set-bedrock-model-invocation-logging",
+                        "enabled": True,
+                        "merge": True,
+                        "loggingConfig": {
+                            "imageDataDeliveryEnabled": True,
+                            "s3Config": {
+                                "bucketName": "test-bedrock-1",
+                                "keyPrefix": "merged/"
+                            }
+                        }
+                    }
+                ]
+            },
+            session_factory=factory,
+        )
+        self.assertIn(
+            'bedrock:GetModelInvocationLoggingConfiguration',
+            p.get_permissions())
+        resources = p.run()
+        self.assertEqual(len(resources), 1)
+        client = local_session(factory).client('bedrock')
+        configuration = client.get_model_invocation_logging_configuration()
+        # text delivery comes from the existing config, image
+        # delivery and the whole s3 block from the policy
+        self.assertEqual(
+            configuration['loggingConfig'],
+            {
+                'textDataDeliveryEnabled': True,
+                'imageDataDeliveryEnabled': True,
+                'embeddingDataDeliveryEnabled': False,
+                's3Config': {
+                    'bucketName': 'test-bedrock-1',
+                    'keyPrefix': 'merged/'
+                }
+            })
+
+    def test_merge_bedrock_model_invocation_logging_params(self):
+        # placebo replays canned responses, so also assert the exact
+        # merged params sent to PutModelInvocationLoggingConfiguration
+        client = mock.MagicMock()
+        client.get_model_invocation_logging_configuration.return_value = {
+            'loggingConfig': {
+                'textDataDeliveryEnabled': True,
+                's3Config': {
+                    'bucketName': 'existing-bucket',
+                    'keyPrefix': 'logging/'
+                }
+            }
+        }
+        action = account.SetBedrockModelInvocationLogging(
+            data={
+                'type': 'set-bedrock-model-invocation-logging',
+                'enabled': True,
+                'merge': True,
+                'loggingConfig': {'imageDataDeliveryEnabled': True}
+            },
+            manager=mock.MagicMock())
+        with mock.patch.object(account, 'local_session') as local:
+            local.return_value.client.return_value = client
+            action.process([{'account_id': '123456789012'}])
+        client.put_model_invocation_logging_configuration.assert_called_once_with(
+            loggingConfig={
+                'textDataDeliveryEnabled': True,
+                'imageDataDeliveryEnabled': True,
+                's3Config': {
+                    'bucketName': 'existing-bucket',
+                    'keyPrefix': 'logging/'
+                }
+            })
+
+    def test_merge_bedrock_s3_block_replaces_as_whole(self):
+        # changing only the bucket must not carry the old keyPrefix
+        # over to the new bucket
+        client = mock.MagicMock()
+        client.get_model_invocation_logging_configuration.return_value = {
+            'loggingConfig': {
+                'textDataDeliveryEnabled': True,
+                's3Config': {
+                    'bucketName': 'team-logs',
+                    'keyPrefix': 'team-a/'
+                }
+            }
+        }
+        action = account.SetBedrockModelInvocationLogging(
+            data={
+                'type': 'set-bedrock-model-invocation-logging',
+                'enabled': True,
+                'merge': True,
+                'loggingConfig': {
+                    's3Config': {'bucketName': 'central-logs'}
+                }
+            },
+            manager=mock.MagicMock())
+        with mock.patch.object(account, 'local_session') as local:
+            local.return_value.client.return_value = client
+            action.process([{'account_id': '123456789012'}])
+        client.put_model_invocation_logging_configuration.assert_called_once_with(
+            loggingConfig={
+                'textDataDeliveryEnabled': True,
+                's3Config': {'bucketName': 'central-logs'}
+            })
+
+    def test_merge_bedrock_cloudwatch_s3_block_replaces(self):
+        client = mock.MagicMock()
+        client.get_model_invocation_logging_configuration.return_value = {
+            'loggingConfig': {
+                'textDataDeliveryEnabled': True,
+                'cloudWatchConfig': {
+                    'logGroupName': 'existing-group',
+                    'roleArn': 'arn:aws:iam::123456789012:role/bedrock',
+                    'largeDataDeliveryS3Config': {
+                        'bucketName': 'old-bucket',
+                        'keyPrefix': 'old/'
+                    }
+                }
+            }
+        }
+        action = account.SetBedrockModelInvocationLogging(
+            data={
+                'type': 'set-bedrock-model-invocation-logging',
+                'enabled': True,
+                'merge': True,
+                'loggingConfig': {
+                    'cloudWatchConfig': {
+                        'largeDataDeliveryS3Config': {
+                            'bucketName': 'new-bucket'
+                        }
+                    }
+                }
+            },
+            manager=mock.MagicMock())
+        with mock.patch.object(account, 'local_session') as local:
+            local.return_value.client.return_value = client
+            action.process([{'account_id': '123456789012'}])
+        client.put_model_invocation_logging_configuration.assert_called_once_with(
+            loggingConfig={
+                'textDataDeliveryEnabled': True,
+                'cloudWatchConfig': {
+                    'logGroupName': 'existing-group',
+                    'roleArn': 'arn:aws:iam::123456789012:role/bedrock',
+                    'largeDataDeliveryS3Config': {
+                        'bucketName': 'new-bucket'
+                    }
+                }
+            })
+
+    def test_merge_bedrock_logging_validation_and_permissions(self):
+        # merge only makes sense when enabling with a config to merge
+        for data in (
+                {'enabled': False, 'merge': True,
+                 'loggingConfig': {'textDataDeliveryEnabled': True}},
+                {'enabled': True, 'merge': True}):
+            action = account.SetBedrockModelInvocationLogging(
+                data=dict(data, type='set-bedrock-model-invocation-logging'),
+                manager=mock.MagicMock())
+            with self.assertRaises(PolicyValidationError):
+                action.validate()
+        delete = account.SetBedrockModelInvocationLogging(
+            data={'type': 'set-bedrock-model-invocation-logging',
+                  'enabled': False},
+            manager=mock.MagicMock())
+        self.assertEqual(
+            delete.get_permissions(),
+            ('bedrock:DeleteModelInvocationLoggingConfiguration',))
+        plain = account.SetBedrockModelInvocationLogging(
+            data={'type': 'set-bedrock-model-invocation-logging',
+                  'enabled': True,
+                  'loggingConfig': {'textDataDeliveryEnabled': True}},
+            manager=mock.MagicMock())
+        self.assertEqual(
+            plain.get_permissions(),
+            ['bedrock:PutModelInvocationLoggingConfiguration'])
+
     def test_ec2_metadata_defaults(self):
 
         factory = self.replay_flight_data("test_ec2_metadata_defaults")

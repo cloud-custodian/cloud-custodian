@@ -1,0 +1,15 @@
+{
+    "data": {
+        "ResponseMetadata": {},
+        "loggingConfig": {
+            "embeddingDataDeliveryEnabled": false,
+            "imageDataDeliveryEnabled": true,
+            "s3Config": {
+                "bucketName": "test-bedrock-1",
+                "keyPrefix": "merged/"
+            },
+            "textDataDeliveryEnabled": true
+        }
+    },
+    "status_code": 200
+}

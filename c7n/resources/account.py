@@ -18,7 +18,8 @@ from c7n.filters.kms import KmsRelatedFilter
 from c7n.filters.multiattr import MultiAttrFilter
 from c7n.filters.missing import Missing
 from c7n.manager import resources
-from c7n.utils import local_session, type_schema, generate_arn, get_support_region, jmespath_search
+from c7n.utils import (
+    local_session, type_schema, generate_arn, get_support_region, jmespath_search, merge_dict)
 from c7n.query import QueryResourceManager, TypeInfo, DescribeSource
 from c7n.filters import ListItemFilter
 
@@ -2776,6 +2777,16 @@ class SetBedrockModelInvocationLogging(BaseAction):
 
      To delete a configuration, supply enabled to False
 
+     By default the supplied loggingConfig replaces the existing
+     configuration. Set merge to True to merge it into the existing
+     configuration instead, so destinations and delivery settings that
+     are not mentioned are preserved. An s3Config block supplied in
+     the policy replaces the existing block as a whole, so an old
+     keyPrefix is not carried over to a new bucket; the same applies
+     to cloudWatchConfig.largeDataDeliveryS3Config. Other keys are
+     merged, with supplied values winning. If no configuration exists
+     yet, merge behaves like a plain set.
+
     :example:
 
     .. code-block:: yaml
@@ -2797,6 +2808,15 @@ class SetBedrockModelInvocationLogging(BaseAction):
                 actions:
                   - type: set-bedrock-model-invocation-logging
                     enabled: False
+
+              - name: merge-bedrock-model-invocation-logging
+                resource: account
+                actions:
+                  - type: set-bedrock-model-invocation-logging
+                    enabled: True
+                    merge: True
+                    loggingConfig:
+                      imageDataDeliveryEnabled: True
     """
 
     schema = {
@@ -2805,6 +2825,7 @@ class SetBedrockModelInvocationLogging(BaseAction):
         'properties': {
             'type': {'enum': ['set-bedrock-model-invocation-logging']},
             'enabled': {'type': 'boolean'},
+            'merge': {'type': 'boolean'},
             'loggingConfig': {'type': 'object'}
         },
     }
@@ -2813,12 +2834,33 @@ class SetBedrockModelInvocationLogging(BaseAction):
     shape = 'PutModelInvocationLoggingConfigurationRequest'
     service = 'bedrock'
 
+    def get_permissions(self):
+        if not self.data.get('enabled'):
+            return ('bedrock:DeleteModelInvocationLoggingConfiguration',)
+        perms = list(self.permissions)
+        if self.data.get('merge'):
+            perms.append('bedrock:GetModelInvocationLoggingConfiguration')
+        return perms
+
     def validate(self):
         cfg = dict(self.data)
         enabled = cfg.get('enabled')
+        if cfg.get('merge') and not enabled:
+            raise PolicyValidationError(
+                'merge is only valid when enabled is True for '
+                'set-bedrock-model-invocation-logging')
         if enabled:
             cfg.pop('type')
             cfg.pop('enabled')
+            if cfg.pop('merge', None):
+                # A partial loggingConfig (e.g. s3Config without
+                # bucketName) is valid input here; the merged result is
+                # shape-validated in process() before it is sent.
+                if not cfg.get('loggingConfig'):
+                    raise PolicyValidationError(
+                        'loggingConfig is required when merge is True for '
+                        'set-bedrock-model-invocation-logging')
+                return
             return shape_validate(
                 cfg,
                 self.shape,
@@ -2827,7 +2869,24 @@ class SetBedrockModelInvocationLogging(BaseAction):
     def process(self, resources):
         client = local_session(self.manager.session_factory).client('bedrock')
         if self.data.get('enabled'):
-            params = self.data.get('loggingConfig')
+            params = self.data.get('loggingConfig') or {}
+            if self.data.get('merge'):
+                existing = client.get_model_invocation_logging_configuration() \
+                    .get('loggingConfig') or {}
+                params = merge_dict(existing, params)
+                # S3 blocks replace as a whole (see docstring), they
+                # are not merged key by key like the other settings.
+                supplied = self.data.get('loggingConfig') or {}
+                if 's3Config' in supplied:
+                    params['s3Config'] = supplied['s3Config']
+                supplied_cw = supplied.get('cloudWatchConfig') or {}
+                if 'largeDataDeliveryS3Config' in supplied_cw:
+                    cw = dict(params.get('cloudWatchConfig') or {})
+                    cw['largeDataDeliveryS3Config'] = \
+                        supplied_cw['largeDataDeliveryS3Config']
+                    params['cloudWatchConfig'] = cw
+                shape_validate(
+                    {'loggingConfig': params}, self.shape, self.service)
             client.put_model_invocation_logging_configuration(loggingConfig=params)
         else:
             client.delete_model_invocation_logging_configuration()
