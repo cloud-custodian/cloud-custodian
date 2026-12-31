@@ -9,6 +9,8 @@ import shutil
 import tempfile
 from unittest import mock
 
+from freezegun import freeze_time
+
 from c7n import policy, manager, query
 from c7n.config import Config
 from c7n.provider import clouds
@@ -1482,11 +1484,142 @@ class TestPolicy(BaseTest):
             lambda_mode_policy.resource_manager.actions[0].data['value'],
             provision_time_value
         )
-        # Validate historical use of {{now}} to defer interpolation
+        # Keep {{now}} escaped at provisioning time so runtime expansion can
+        # distinguish an author's escaped {{now}} from a live {now} placeholder.
         self.assertEqual(
             lambda_mode_policy.resource_manager.actions[1].data['value'],
-            '{now}'
+            '{{now}}'
         )
+
+    def test_serverless_runtime_now_expansion(self):
+        """Test {now} is expanded at serverless runtime (Policy.push) without
+        breaking escaped {{now}} or other runtime placeholders, and refreshes
+        on subsequent invocations.
+        """
+        p = self.load_policy({
+            'name': 'serverless-now',
+            'resource': 'aws.ec2',
+            'mode': {
+                'type': 'periodic',
+                'schedule': 'rate(1 day)',
+                'role': 'FooBar',
+                'member-role': 'arn:aws:iam::{account_id}:role/BarFoo',
+            },
+            'conditions': [
+                {'type': 'value', 'key': 'region', 'value': 'zanzibar'},
+            ],
+            'filters': [
+                {'type': 'value', 'key': 'LaunchTime', 'op': 'gt',
+                 'value': '{now:-7d%Y-%m-%d}'},
+                {'type': 'value', 'key': 'Escaped', 'value': '{{now}}'},
+                {'type': 'value', 'key': 'BareNow', 'value': '{now}'},
+            ],
+            'actions': [
+                {'type': 'tag',
+                 'key': 'expires',
+                 'value': 'retire {now:+2d%Y-%m-%d} {op}'},
+                {'type': 'notify',
+                 'to': ['me@example.com'],
+                 'transport': {'type': 'sns', 'topic': 'arn:::::'},
+                 'subject': 'Alert {{ account }} - {{ region }} - {now:%Y-%m-%d}'},
+            ],
+        }, config={'account_id': '12312311', 'region': 'zanzibar'})
+
+        # Deploy-time expansion defers {now} and keeps {{now}} escaped
+        with freeze_time('2026-01-01 00:00:00'):
+            p.expand_variables(p.get_variables())
+
+        self.assertEqual(p.data['filters'][0]['value'], '{now:-7d%Y-%m-%d}')
+        self.assertEqual(p.data['filters'][1]['value'], '{{now}}')
+        self.assertEqual(p.data['filters'][2]['value'], '{now}')
+        self.assertEqual(p.data['actions'][0]['value'], 'retire {now:+2d%Y-%m-%d} {op}')
+        self.assertEqual(
+            p.data['actions'][1]['subject'],
+            'Alert {{ account }} - {{ region }} - {now:%Y-%m-%d}',
+        )
+        self.assertEqual(p.data['mode']['member-role'], 'arn:aws:iam::{account_id}:role/BarFoo')
+
+        p.validate()
+        observed_filter_values = []
+        observed_escaped_values = []
+        observed_bare_values = []
+
+        def fake_pull_run(mode_self):
+            assert mode_self.policy.is_runnable()
+            observed_filter_values.append(
+                mode_self.policy.resource_manager.filters[0].data['value']
+            )
+            observed_escaped_values.append(
+                mode_self.policy.resource_manager.filters[1].data['value']
+            )
+            observed_bare_values.append(
+                str(mode_self.policy.resource_manager.filters[2].data['value'])
+            )
+            return []
+
+        with mock.patch.object(PullMode, 'run', fake_pull_run):
+            with freeze_time('2026-03-10 12:00:00'):
+                p.push({}, None)
+
+            self.assertEqual(observed_filter_values[-1], '2026-03-03')
+            self.assertEqual(observed_escaped_values[-1], '{now}')
+            self.assertEqual(observed_bare_values[-1], '2026-03-10 12:00:00')
+            self.assertEqual(
+                p.resource_manager.actions[0].data['value'],
+                'retire 2026-03-12 {op}',
+            )
+            self.assertEqual(
+                p.resource_manager.actions[1].data['subject'],
+                'Alert {{ account }} - {{ region }} - 2026-03-10',
+            )
+            self.assertEqual(
+                p.data['mode']['member-role'],
+                'arn:aws:iam::{account_id}:role/BarFoo',
+            )
+
+            # Second invocation on a later day must re-expand {now} freshly
+            # and keep escaped {{now}} as literal {now} (never double-expanded).
+            with freeze_time('2026-03-20 12:00:00'):
+                p.push({}, None)
+
+            self.assertEqual(observed_filter_values[-1], '2026-03-13')
+            self.assertEqual(observed_escaped_values[-1], '{now}')
+            self.assertEqual(observed_bare_values[-1], '2026-03-20 12:00:00')
+            self.assertEqual(
+                p.resource_manager.actions[0].data['value'],
+                'retire 2026-03-22 {op}',
+            )
+
+    def test_serverless_runtime_now_respects_resource_date_format(self):
+        p = self.load_policy({
+            'name': 'serverless-now-date-format',
+            'resource': 'aws.ec2',
+            'mode': {
+                'type': 'cloudtrail',
+                'events': ['RunInstances'],
+                'role': 'FooBar',
+            },
+            'filters': [
+                {'type': 'value', 'key': 'LaunchTime', 'op': 'gt', 'value': '{now:-7d}'},
+                {'type': 'value', 'key': 'Literal', 'value': '{{now}}'},
+            ],
+        }, config={'account_id': '12312311', 'region': 'us-east-1'})
+
+        self.patch(p.resource_manager.resource_type, 'date_format', '%Y-%m-%dT%H:%M:%SZ')
+
+        observed = {}
+
+        def fake_lambda_run(mode_self, event, ctx):
+            observed['cutoff'] = mode_self.policy.resource_manager.filters[0].data['value']
+            observed['literal'] = mode_self.policy.resource_manager.filters[1].data['value']
+            return []
+
+        with mock.patch.object(policy.LambdaMode, 'run', fake_lambda_run):
+            with freeze_time('2026-08-22 14:31:07'):
+                p.push({'detail': {}}, None)
+
+        self.assertEqual(observed['cutoff'], '2026-08-15T14:31:07Z')
+        self.assertEqual(observed['literal'], '{now}')
 
     def test_child_resource_trail_validation(self):
         self.assertRaises(

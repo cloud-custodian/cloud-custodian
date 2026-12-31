@@ -5,9 +5,11 @@ import logging
 from unittest import mock
 import os
 
+from freezegun import freeze_time
+
 from .common import BaseTest
 from c7n.exceptions import PolicyExecutionError
-from c7n.policy import Policy
+from c7n.policy import Policy, PullMode
 from c7n import handler
 
 
@@ -151,3 +153,57 @@ class HandleTest(BaseTest):
         )
         self.assertEqual(handler.dispatch_event({"detail": {}}, None), True)
         self.assertEqual(executions, [({"detail": {}, "debug": True}, None)])
+
+    def test_dispatch_expands_now_per_invocation(self):
+        work_dir = self.change_cwd()
+        self.patch(handler, 'policy_data', None)
+        self.patch(handler, 'policy_config', None)
+
+        policy_config = {
+            'execution-options': {'account_id': '007', 'region': 'us-east-1'},
+            'policies': [{
+                'name': 'periodic-now',
+                'resource': 'aws.ec2',
+                'mode': {
+                    'type': 'periodic',
+                    'schedule': 'rate(1 day)',
+                    'role': 'arn:aws:iam::007:role/FooBar',
+                },
+                'filters': [
+                    {'type': 'value', 'key': 'LaunchTime', 'op': 'gt',
+                     'value': '{now:-7d%Y-%m-%d}'},
+                    {'type': 'value', 'key': 'Literal', 'value': '{{now}}'},
+                ],
+            }],
+        }
+        with open(os.path.join(work_dir, 'config.json'), 'w') as fh:
+            json.dump(policy_config, fh)
+
+        seen = []
+
+        def fake_pull_run(mode_self):
+            seen.append((
+                mode_self.policy.resource_manager.filters[0].data['value'],
+                mode_self.policy.resource_manager.filters[1].data['value'],
+            ))
+            return []
+
+        with mock.patch.object(PullMode, 'run', fake_pull_run):
+            with freeze_time('2026-04-10 08:00:00'):
+                self.assertTrue(handler.dispatch_event({'detail': {}}, None))
+            with freeze_time('2026-04-15 08:00:00'):
+                self.assertTrue(handler.dispatch_event({'detail': {}}, None))
+
+        self.assertEqual(seen, [
+            ('2026-04-03', '{now}'),
+            ('2026-04-08', '{now}'),
+        ])
+        # Cached policy_data must remain unmutated across warm invocations
+        self.assertEqual(
+            handler.policy_data['policies'][0]['filters'][0]['value'],
+            '{now:-7d%Y-%m-%d}',
+        )
+        self.assertEqual(
+            handler.policy_data['policies'][0]['filters'][1]['value'],
+            '{{now}}',
+        )

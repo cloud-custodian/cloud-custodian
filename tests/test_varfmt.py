@@ -268,3 +268,43 @@ def test_expand_variables_rejects_invalid_inline_default(test):
     p.data['filters'] = [{'tag:Role': '{role|arn:aws:iam::*:role/x}'}]
     with pytest.raises(PolicyValidationError):
         p.expand_variables(p.get_variables())
+
+
+def test_format_partial_preserves_escaped_and_other_fields():
+    from c7n.utils import DeferredFormatString
+
+    fmt = VarFormat()
+    d = parse_date("2026-06-15 12:00:00")
+
+    # Deploy pass with DeferredFormatString preserves distinction between {now} and {{now}}
+    deferred = DeferredFormatString('now')
+    assert fmt.format("{now:%Y-%m-%d}", now=deferred) == "{now:%Y-%m-%d}"
+    assert fmt.format("{{now}}", now=deferred) == "{{now}}"
+    assert fmt.format("{{now:-7d}}", now=deferred) == "{{now:-7d}}"
+    assert fmt.format("{{{{now}}}}", now=deferred) == "{{{{now}}}}"
+    assert fmt.format("{now:%Y-%m-%d} and {{now}}", now=deferred) == "{now:%Y-%m-%d} and {{now}}"
+    assert fmt.format("{{other}}", now=deferred) == "{other}"
+
+    # Runtime pass expands {now}, unescapes {{now}} -> {now}, and preserves unrelated syntax
+    assert fmt.format_partial("{now}", now=d) is d
+    assert fmt.format_partial("{now:%Y-%m-%d}", now=d) == "2026-06-15"
+    assert fmt.format_partial("{{now}}", now=d) == "{now}"
+    assert fmt.format_partial("{{now:%Y-%m-%d}}", now=d) == "{now:%Y-%m-%d}"
+    assert fmt.format_partial("{{{{now}}}}", now=d) == "{{now}}"
+    assert fmt.format_partial("{now:%Y-%m-%d} and {{now}}", now=d) == "2026-06-15 and {now}"
+    assert fmt.format_partial("{op} on {now:%Y-%m-%d}", now=d) == "{op} on 2026-06-15"
+    assert fmt.format_partial("{{ account }} - {{ region }}", now=d) == (
+        "{{ account }} - {{ region }}"
+    )
+    assert fmt.format_partial("Alert {{ account }} - {{now}}", now=d) == (
+        "Alert {{ account }} - {now}"
+    )
+    assert fmt.format_partial("{now_other}", now=d) == "{now_other}"
+
+    # Inline defaults: {now} is always set, so its default is never used, and
+    # defaults of other variables are left alone.
+    assert fmt.format("{now|never}", now=deferred) == "{now}"
+    assert fmt.format("{{now|never}}", now=deferred) == "{{now|never}}"
+    assert fmt.format_partial("{now|never}", now=d) is d
+    assert fmt.format_partial("{{now|never}}", now=d) == "{now|never}"
+    assert fmt.format_partial("{op|none} {now:%Y}", now=d) == "{op|none} 2026"
