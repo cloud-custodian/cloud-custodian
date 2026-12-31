@@ -60,8 +60,18 @@ def get_processor(mailer_config, logger):
     return processor
 
 
-def get_jinja_env(template_folders):
-    env = jinja2.Environment(trim_blocks=True, autoescape=False)  # nosec nosemgrep
+def is_html_template(template_name):
+    # Shared by the autoescape predicate and the mime subtype inference in
+    # get_mimetext_message, so escaping and the delivered content type always
+    # agree. Accepts either the name as written in the notify action
+    # (default.html) or the name jinja loads (default.html.j2).
+    if not template_name:
+        return False
+    return template_name.rsplit(".j2", 1)[0].endswith("html")
+
+
+def get_jinja_env(template_folders, autoescape=is_html_template):
+    env = jinja2.Environment(trim_blocks=True, autoescape=autoescape)  # nosec nosemgrep
     env.filters["yaml_safe"] = functools.partial(yaml.safe_dump, default_flow_style=False)
     env.filters["date_time_format"] = date_time_format
     env.filters["get_date_time_delta"] = get_date_time_delta
@@ -77,9 +87,16 @@ def get_jinja_env(template_folders):
 
 
 def get_rendered_jinja(
-    target, sqs_message, resources, logger, specified_template, default_template, template_folders
+    target,
+    sqs_message,
+    resources,
+    logger,
+    specified_template,
+    default_template,
+    template_folders,
+    autoescape=is_html_template,
 ):
-    env = get_jinja_env(template_folders)
+    env = get_jinja_env(template_folders, autoescape)
     mail_template = sqs_message["action"].get(specified_template, default_template)
     if not os.path.isabs(mail_template):
         mail_template = "%s.j2" % mail_template
