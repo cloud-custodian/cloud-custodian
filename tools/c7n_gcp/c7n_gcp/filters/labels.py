@@ -111,11 +111,11 @@ class LabelActionFilter(Filter):
                 self.label, v, i['name']))
             return False
 
-        # current_date must match timezones with the parsed date string
-        if action_date.tzinfo:
-            action_date = action_date.astimezone(self.tz)
-            current_date = datetime.now(tz=self.tz)
-        else:
-            current_date = datetime.now()
+        # The label carries no timezone of its own, so the date is read in the
+        # configured one and compared against the clock in that same zone. The
+        # previous check asked whether the parsed date was aware, which it never
+        # is, so the clock was the host's local time whatever tz said.
+        action_date = action_date.replace(tzinfo=self.tz)
+        current_date = datetime.now(tz=self.tz)
 
         return current_date >= (action_date - timedelta(days=self.skew, hours=self.skew_hours))
