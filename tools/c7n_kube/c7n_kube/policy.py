@@ -1,6 +1,10 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 import logging
+from copy import deepcopy
+from dataclasses import dataclass, field
+
+import jsonpatch
 
 from c7n.exceptions import PolicyValidationError
 from c7n.policy import PolicyExecutionMode, execution
@@ -9,6 +13,12 @@ from c7n.utils import type_schema, dumps
 from c7n_kube.exceptions import EventNotMatchedException, PolicyNotRunnableException
 
 log = logging.getLogger("custodian.k8s.policy")
+
+
+@dataclass
+class AdmissionPatchContext:
+    previous: list
+    patches: list = field(default_factory=list)
 
 
 class K8sEventMode(PolicyExecutionMode):
@@ -190,7 +200,8 @@ class ValidatingControllerMode(K8sEventMode):
                 ctx.output.write_file("action-%s" % action.name, dumps(results))
         return resources
 
-    def run(self, event, _):
+    def run(self, event, context):
+        event = deepcopy(event)
         if not self.policy.is_runnable(event):
             raise PolicyNotRunnableException()
         log.info(f"Got event:{event}")
@@ -206,7 +217,18 @@ class ValidatingControllerMode(K8sEventMode):
             resources = [event["request"]["oldObject"]]
 
         resources = self.policy.resource_manager.filter_resources(resources, event)
+        patch_context = context if isinstance(context, AdmissionPatchContext) else None
+        patches = []
+        if resources and self.policy.resource_manager.actions:
+            resource = resources[0]
+            # Policy conditions and filters see the submitted object. Actions see committed changes.
+            if patch_context and patch_context.previous:
+                jsonpatch.apply_patch(resource, deepcopy(patch_context.previous), in_place=True)
+            resource["c7n:patches"] = patches
+
         resources = self.run_resource_set(event, resources)
+        if patch_context:
+            patch_context.patches.extend(patches)
 
         log.info(f"Filtered from 1 to {len(resources)} resource(s)")
 

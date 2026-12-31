@@ -11,6 +11,7 @@ from c7n.loader import DirectoryLoader
 
 from c7n_kube.utils import evaluate_result
 from c7n_kube.exceptions import EventNotMatchedException, PolicyNotRunnableException
+from c7n_kube.policy import AdmissionPatchContext
 
 import logging
 
@@ -43,9 +44,9 @@ class AdmissionControllerHandler(http.server.BaseHTTPRequestHandler):
             # fail_message and warning_message are set on exception
             warning_message = None
             deny_message = None
-            resources = None
+            patch_context = AdmissionPatchContext(patches)
             try:
-                resources = p.push(req)
+                resources = p.push(req, patch_context)
                 action = p.data["mode"].get("on-match", "deny")
                 result = evaluate_result(action, resources)
                 if result in (
@@ -57,12 +58,12 @@ class AdmissionControllerHandler(http.server.BaseHTTPRequestHandler):
                     verb = "denying"
 
                 log.info(f"{verb} admission because on-match:{action}, matched:{len(resources)}")
+                patches.extend(patch_context.patches)
             except (
                 PolicyNotRunnableException,
                 EventNotMatchedException,
             ):
                 result = "allow"
-                resources = []
             except Exception as e:
                 # if a policy fails we simply warn
                 result = self.server.on_exception
@@ -85,8 +86,6 @@ class AdmissionControllerHandler(http.server.BaseHTTPRequestHandler):
                         "description": warning_message or p.data.get("description", ""),
                     }
                 )
-            if resources:
-                patches.extend(resources[0].get("c7n:patches", []))
         return failed_policies, warn_policies, patches
 
     def get_request_body(self):

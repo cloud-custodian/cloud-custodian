@@ -85,24 +85,19 @@ class EventLabelAction(EventAction):
         return self.data["labels"]
 
     def process_labels(self, resource, labels):
-        remove = []
+        metadata = resource["metadata"]
+        updated = copy.deepcopy(metadata.get("labels") or {})
         for k, v in labels.items():
             if v is None:
-                remove.append(k)
-        resource.setdefault("c7n:patches", [])
-        src = copy.deepcopy(resource)
-        dst = copy.deepcopy(src)
-        # if the key doesnt exist we need to set it else it wont appear
-        # in the patch
-        if dst.get("metadata", {}).get("labels") is None:
-            dst["metadata"]["labels"] = labels
-        else:
-            dst.get("metadata", {}).get("labels", {}).update(labels)
-        for r in remove:
-            if r in dst.get("metadata", {}).get("labels", {}):
-                dst.get("metadata", {}).get("labels", {}).pop(r)
-        patch = jsonpatch.make_patch(src, dst)
-        resource["c7n:patches"].extend(patch.patch)
+                updated.pop(k, None)
+            else:
+                updated[k] = copy.deepcopy(v)
+
+        patch = jsonpatch.make_patch(
+            {"metadata": metadata}, {"metadata": dict(metadata, labels=updated)}
+        )
+        resource.setdefault("c7n:patches", []).extend(copy.deepcopy(patch.patch))
+        metadata["labels"] = updated
 
     def process(self, resources, event):
         for r in resources:
