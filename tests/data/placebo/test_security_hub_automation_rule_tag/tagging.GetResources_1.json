@@ -1,0 +1,35 @@
+{
+    "status_code": 200,
+    "data": {
+        "PaginationToken": "",
+        "ResourceTagMappingList": [
+            {
+                "ResourceARN": "arn:aws:securityhub:us-east-1:644160558196:automation-rule/b8025124-8876-4b18-8a97-f57bd9fb3bc6",
+                "Tags": [
+                    {
+                        "Key": "c7n-placebo-created",
+                        "Value": "true"
+                    },
+                    {
+                        "Key": "Owner",
+                        "Value": "c7n"
+                    }
+                ]
+            },
+            {
+                "ResourceARN": "arn:aws:securityhub:us-east-1:644160558196:automation-rule/798819af-2ac7-4643-ab4a-9b5af569cac4",
+                "Tags": [
+                    {
+                        "Key": "c7n-placebo-created",
+                        "Value": "true"
+                    },
+                    {
+                        "Key": "Owner",
+                        "Value": "c7n"
+                    }
+                ]
+            }
+        ],
+        "ResponseMetadata": {}
+    }
+}

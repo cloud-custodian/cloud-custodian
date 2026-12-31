@@ -299,6 +299,54 @@ class SecurityHubTest(BaseTest):
         )
         self.assertEqual(policy.run(), [])
 
+    def test_security_hub_automation_rule(self):
+        factory = self.replay_flight_data('test_security_hub_automation_rule')
+        policy = self.load_policy(
+            {
+                'name': 'security-hub-automation-rule-disabled',
+                'resource': 'aws.securityhub-automation-rule',
+                'filters': [{'RuleStatus': 'DISABLED'}],
+            },
+            session_factory=factory,
+        )
+        resources = policy.run()
+        self.assertEqual(len(resources), 1)
+        self.assertEqual(resources[0]['RuleStatus'], 'DISABLED')
+        self.assertIn('Criteria', resources[0])
+        self.assertIn('Actions', resources[0])
+        self.assertIn({'Key': 'Owner', 'Value': 'c7n'}, resources[0]['Tags'])
+
+    def test_security_hub_automation_rule_tag(self):
+        factory = self.replay_flight_data('test_security_hub_automation_rule_tag')
+        policy = self.load_policy(
+            {
+                'name': 'security-hub-automation-rule-tag',
+                'resource': 'aws.securityhub-automation-rule',
+                'filters': [{'RuleName': 'c7n-placebo-disabled'}],
+                'actions': [
+                    {'type': 'tag', 'key': 'c7n-test', 'value': 'added'},
+                    {'type': 'remove-tag', 'tags': ['Owner']},
+                ],
+            },
+            session_factory=factory,
+        )
+        resources = policy.run()
+        self.assertEqual(len(resources), 1)
+        client = factory().client('securityhub')
+        tags = client.list_tags_for_resource(ResourceArn=resources[0]['RuleArn'])['Tags']
+        self.assertEqual(tags.get('c7n-test'), 'added')
+        self.assertNotIn('Owner', tags)
+
+    def test_security_hub_automation_rule_not_enabled(self):
+        factory = self.replay_flight_data(
+            'test_security_hub_automation_rule_not_enabled')
+        policy = self.load_policy(
+            {'name': 'security-hub-automation-rule',
+             'resource': 'aws.securityhub-automation-rule'},
+            session_factory=factory,
+        )
+        self.assertEqual(policy.run(), [])
+
     def test_bucket(self):
         factory = self.replay_flight_data("test_security_hub_bucket")
         policy = self.load_policy(

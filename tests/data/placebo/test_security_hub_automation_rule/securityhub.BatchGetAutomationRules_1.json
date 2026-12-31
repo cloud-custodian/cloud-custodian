@@ -1,0 +1,105 @@
+{
+    "status_code": 200,
+    "data": {
+        "ResponseMetadata": {},
+        "Rules": [
+            {
+                "RuleArn": "arn:aws:securityhub:us-east-1:644160558196:automation-rule/b8025124-8876-4b18-8a97-f57bd9fb3bc6",
+                "RuleStatus": "ENABLED",
+                "RuleOrder": 999,
+                "RuleName": "c7n-placebo-enabled",
+                "Description": "c7n placebo recording; matches no findings",
+                "IsTerminal": false,
+                "Criteria": {
+                    "ProductName": [
+                        {
+                            "Value": "c7n-placebo-no-such-product",
+                            "Comparison": "EQUALS"
+                        }
+                    ]
+                },
+                "Actions": [
+                    {
+                        "Type": "FINDING_FIELDS_UPDATE",
+                        "FindingFieldsUpdate": {
+                            "Note": {
+                                "Text": "c7n placebo",
+                                "UpdatedBy": "c7n"
+                            }
+                        }
+                    }
+                ],
+                "CreatedAt": {
+                    "__class__": "datetime",
+                    "year": 2026,
+                    "month": 12,
+                    "day": 2,
+                    "hour": 18,
+                    "minute": 34,
+                    "second": 46,
+                    "microsecond": 862000
+                },
+                "UpdatedAt": {
+                    "__class__": "datetime",
+                    "year": 2026,
+                    "month": 12,
+                    "day": 2,
+                    "hour": 18,
+                    "minute": 34,
+                    "second": 46,
+                    "microsecond": 862000
+                },
+                "CreatedBy": "arn:aws:sts::644160558196:assumed-role/c7n-test/c7n"
+            },
+            {
+                "RuleArn": "arn:aws:securityhub:us-east-1:644160558196:automation-rule/798819af-2ac7-4643-ab4a-9b5af569cac4",
+                "RuleStatus": "DISABLED",
+                "RuleOrder": 1000,
+                "RuleName": "c7n-placebo-disabled",
+                "Description": "c7n placebo recording; matches no findings",
+                "IsTerminal": false,
+                "Criteria": {
+                    "ProductName": [
+                        {
+                            "Value": "c7n-placebo-no-such-product",
+                            "Comparison": "EQUALS"
+                        }
+                    ]
+                },
+                "Actions": [
+                    {
+                        "Type": "FINDING_FIELDS_UPDATE",
+                        "FindingFieldsUpdate": {
+                            "Note": {
+                                "Text": "c7n placebo",
+                                "UpdatedBy": "c7n"
+                            }
+                        }
+                    }
+                ],
+                "CreatedAt": {
+                    "__class__": "datetime",
+                    "year": 2026,
+                    "month": 12,
+                    "day": 2,
+                    "hour": 18,
+                    "minute": 34,
+                    "second": 47,
+                    "microsecond": 388000
+                },
+                "UpdatedAt": {
+                    "__class__": "datetime",
+                    "year": 2026,
+                    "month": 12,
+                    "day": 2,
+                    "hour": 18,
+                    "minute": 34,
+                    "second": 47,
+                    "microsecond": 388000
+                },
+                "CreatedBy": "arn:aws:sts::644160558196:assumed-role/c7n-test/c7n"
+            }
+        ],
+        "UnprocessedAutomationRules": []
+    }
+}
