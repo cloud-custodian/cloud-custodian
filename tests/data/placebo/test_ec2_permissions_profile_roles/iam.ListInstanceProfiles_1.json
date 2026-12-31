@@ -1,0 +1,44 @@
+{
+    "status_code": 200,
+    "data": {
+        "InstanceProfiles": [
+            {
+                "Path": "/",
+                "InstanceProfileName": "alpha",
+                "InstanceProfileId": "AIPAAAAAAAAAAAAAAAAAA",
+                "Arn": "arn:aws:iam::644160558196:instance-profile/alpha",
+                "Roles": [
+                    {
+                        "Path": "/",
+                        "RoleName": "alpha-role",
+                        "RoleId": "AROAAAAAAAAAAAAAAAAAA",
+                        "Arn": "arn:aws:iam::644160558196:role/alpha-role"
+                    }
+                ]
+            },
+            {
+                "Path": "/team/",
+                "InstanceProfileName": "beta",
+                "InstanceProfileId": "AIPABBBBBBBBBBBBBBBBB",
+                "Arn": "arn:aws:iam::644160558196:instance-profile/team/beta",
+                "Roles": [
+                    {
+                        "Path": "/",
+                        "RoleName": "beta-role",
+                        "RoleId": "AROABBBBBBBBBBBBBBBBB",
+                        "Arn": "arn:aws:iam::644160558196:role/beta-role"
+                    }
+                ]
+            },
+            {
+                "Path": "/",
+                "InstanceProfileName": "no-role",
+                "InstanceProfileId": "AIPACCCCCCCCCCCCCCCCC",
+                "Arn": "arn:aws:iam::644160558196:instance-profile/no-role",
+                "Roles": []
+            }
+        ],
+        "IsTruncated": false,
+        "ResponseMetadata": {}
+    }
+}

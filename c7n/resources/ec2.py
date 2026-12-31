@@ -267,22 +267,16 @@ filters.register('iam-role-tag-mirror', iam_filters.IamRoleTagMirror)
 class ComputePermissions(CheckPermissions):
 
     def get_iam_arns(self, resources):
-        profile_arn_map = {
-            r['IamInstanceProfile']['Arn']: r['IamInstanceProfile']['Id']
-            for r in resources if 'IamInstanceProfile' in r}
-
-        # py2 compat on dict ordering
-        profile_arns = list(profile_arn_map.items())
+        profile_arns = {
+            r['IamInstanceProfile']['Arn']
+            for r in resources if r.get('IamInstanceProfile')}
+        profiles = self.manager.get_resource_manager('iam-profile').get_resources(
+            [arn.rsplit('/', 1)[-1] for arn in profile_arns], augment=False)
+        # profiles come back in listing order, not the order requested
         profile_role_map = {
-            arn: profile['Roles'][0]['Arn']
-            for arn, profile in zip(
-                [p[0] for p in profile_arns],
-                self.manager.get_resource_manager(
-                    'iam-profile').get_resources(
-                        [p[0].split('/', 1)[-1] for p in profile_arns],
-                        augment=False))}
+            p['Arn']: p['Roles'][0]['Arn'] for p in profiles if p.get('Roles')}
         return [
-            profile_role_map.get(r.get('IamInstanceProfile', {}).get('Arn'))
+            profile_role_map.get((r.get('IamInstanceProfile') or {}).get('Arn'))
             for r in resources]
 
 
