@@ -1,8 +1,9 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+from azure.mgmt.monitor.models import AutoscaleSettingResource
 from ..azure_common import BaseTest, arm_template, cassette_name
 from c7n_azure.session import Session
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from c7n.exceptions import PolicyValidationError
 from c7n.utils import local_session
@@ -280,3 +281,121 @@ class AppServicePlanWebAppsFilterTest(BaseTest):
                          'test_appserviceplan')
         self.assertEqual(resources[0]['c7n:WebApps'][0]['location'],
                          'East US')
+
+
+class AppServicePlanAutoscaleFilterTest(BaseTest):
+
+    @staticmethod
+    def _plan(name, rg='rg-test'):
+        return {
+            'id': (
+                '/subscriptions/00000000-0000-0000-0000-000000000000'
+                f'/resourceGroups/{rg}/providers/Microsoft.Web/serverfarms/{name}'
+            ),
+            'name': name,
+            'resourceGroup': rg,
+        }
+
+    @staticmethod
+    def _setting(name, target_uri, enabled=True):
+        setting = AutoscaleSettingResource(
+            location='eastus',
+            profiles=[],
+            enabled=enabled,
+            target_resource_uri=target_uri,
+        )
+        setting.name = name
+        return setting
+
+    def _run_filter(self, filters, plans, settings):
+        with self.sign_out_patch():
+            p = self.load_policy({
+                'name': 'test-appserviceplan-autoscale',
+                'resource': 'azure.appserviceplan',
+                'filters': filters,
+            }, validate=True)
+        client = MagicMock()
+        client.autoscale_settings.list_by_subscription.return_value = settings
+        with patch.object(p.resource_manager, 'get_client', return_value=client):
+            return p.resource_manager.filter_resources(plans), client
+
+    def test_schema_validation(self):
+        with self.sign_out_patch():
+            self.assertTrue(self.load_policy({
+                'name': 'test-autoscale-valid',
+                'resource': 'azure.appserviceplan',
+                'filters': [
+                    {'type': 'autoscale',
+                     'attrs': [{'type': 'value', 'key': 'properties.enabled', 'value': True}]},
+                    {'type': 'autoscale', 'count': 0, 'count_op': 'eq'},
+                ],
+            }, validate=True))
+            with self.assertRaises(PolicyValidationError):
+                self.load_policy({
+                    'name': 'test-autoscale-invalid',
+                    'resource': 'azure.appserviceplan',
+                    'filters': [{'type': 'autoscale', 'unknown': True}],
+                }, validate=True)
+
+    def test_matches_enabled_setting_case_insensitive_and_annotates(self):
+        active = self._plan('plan-active')
+        disabled = self._plan('plan-disabled')
+        none = self._plan('plan-none')
+        settings = [
+            self._setting('as-active', active['id'].upper() + '/', enabled=True),
+            self._setting('as-disabled', disabled['id'], enabled=False),
+            self._setting('as-orphan', None, enabled=True),
+        ]
+        matched, _ = self._run_filter(
+            [{'type': 'autoscale',
+              'attrs': [{'type': 'value', 'key': 'properties.enabled', 'value': True}]}],
+            [active, disabled, none, {'name': 'no-id'}],
+            settings,
+        )
+        self.assertEqual([r['name'] for r in matched], ['plan-active'])
+        self.assertEqual(len(matched[0]['c7n:AutoscaleSettings']), 1)
+        self.assertTrue(matched[0]['c7n:AutoscaleSettings'][0]['properties']['enabled'])
+
+    def test_not_filter_excludes_only_active_autoscale(self):
+        active = self._plan('plan-active')
+        disabled = self._plan('plan-disabled')
+        none = self._plan('plan-none')
+        settings = [
+            self._setting('as-active', active['id'], enabled=True),
+            self._setting('as-disabled', disabled['id'], enabled=False),
+        ]
+        matched, _ = self._run_filter(
+            [{'not': [{'type': 'autoscale',
+                       'attrs': [{'type': 'value', 'key': 'properties.enabled', 'value': True}]}]}],
+            [active, disabled, none],
+            settings,
+        )
+        self.assertEqual({r['name'] for r in matched}, {'plan-disabled', 'plan-none'})
+
+    def test_count_zero_and_filter_pass_cache(self):
+        active = self._plan('plan-active')
+        disabled = self._plan('plan-disabled')
+        none = self._plan('plan-none')
+        settings = [
+            self._setting('as-active', active['id'], enabled=True),
+            self._setting('as-disabled', disabled['id'], enabled=False),
+        ]
+        matched, client = self._run_filter(
+            [
+                {'type': 'autoscale',
+                 'attrs': [{'type': 'value', 'key': 'properties.enabled', 'value': True}],
+                 'count': 0, 'count_op': 'eq'},
+                {'type': 'autoscale',
+                 'attrs': [{'type': 'value', 'key': 'properties.enabled', 'value': False}],
+                 'count': 1, 'count_op': 'eq'},
+            ],
+            [active, disabled, none],
+            settings,
+        )
+        self.assertEqual([r['name'] for r in matched], ['plan-disabled'])
+        client.autoscale_settings.list_by_subscription.assert_called_once_with()
+
+    def test_empty_resources_skips_api_call(self):
+        matched, client = self._run_filter([{'type': 'autoscale'}], [], [])
+        self.assertEqual(matched, [])
+        client.autoscale_settings.list_by_subscription.assert_not_called()
