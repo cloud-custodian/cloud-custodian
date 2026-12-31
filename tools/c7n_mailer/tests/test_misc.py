@@ -5,8 +5,10 @@ import argparse
 import unittest
 import logging
 import os
+import sys
 import tempfile
 import boto3
+import pytest
 from unittest.mock import patch
 
 from c7n_mailer import replay
@@ -18,6 +20,44 @@ from c7n_mailer.azure_mailer import azure_queue_processor
 from c7n_mailer.gcp_mailer import gcp_queue_processor
 from c7n.mu import PythonPackageArchive
 from common import MAILER_CONFIG, MAILER_CONFIG_GCP, MAILER_CONFIG_AZURE, SQS_MESSAGE_1_ENCODED
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_replay_logging(debug, tmp_path, monkeypatch, capsys):
+    config = tmp_path / "mailer.yml"
+    config.write_text("queue_url: https://example.invalid/queue\n")
+    message = tmp_path / "message.json"
+    message.write_text('{"action": {"slack_template": "sample"}}')
+    argv = ["c7n-mailer-replay", "-c", str(config), "-T", "-p", str(message)]
+    if debug:
+        argv.append("--debug")
+    monkeypatch.setattr(sys, "argv", argv)
+
+    root = logging.getLogger()
+    botocore = logging.getLogger("botocore")
+    root_level, botocore_level = root.level, botocore.level
+
+    # basicConfig does nothing when pytest's root handlers are installed.
+    with (
+        patch.object(root, "handlers", []),
+        patch.object(replay.boto3, "Session"),
+        patch.object(replay, "SlackDelivery") as delivery,
+    ):
+        delivery.return_value.get_to_addrs_slack_messages_map.return_value = {"test": "rendered"}
+        try:
+            replay.main()
+            assert botocore.level == logging.WARNING
+            delivery.return_value.send_slack_msg.assert_not_called()
+        finally:
+            for handler in root.handlers:
+                handler.close()
+            root.setLevel(root_level)
+            botocore.setLevel(botocore_level)
+
+    out, err = capsys.readouterr()
+    assert out == "rendered\n"
+    assert " - INFO - Would send to:" in err
+    assert (" - DEBUG - " in err) is debug
 
 
 class AWSMailerTests(unittest.TestCase):
