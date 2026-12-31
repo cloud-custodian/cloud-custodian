@@ -984,11 +984,20 @@ class SetState(BaseAction):
 
     def process(self, resources):
         cluster_map = group_by(resources, 'c7n:cluster')
+        errors = []
         for cluster in cluster_map:
             c_instances = [i['containerInstanceArn'] for i in cluster_map[cluster]
                 if i['status'] != self.data.get('state')]
-            results = self.process_cluster(cluster, c_instances)
-            return results
+            try:
+                self.process_cluster(cluster, c_instances)
+            except ClientError as e:
+                errors.append((cluster, e))
+        if errors:
+            if len(errors) == 1:
+                raise errors[0][1]
+            raise PolicyExecutionError(
+                'Failed to update Container Instances State for clusters: %s' %
+                ', '.join(c for c, _ in errors))
 
     def process_cluster(self, cluster, c_instances):
         # Limit on number of container instance that can be updated in a single
