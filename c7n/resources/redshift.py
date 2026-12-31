@@ -3,11 +3,12 @@
 import json
 import itertools
 
+import botocore
 from botocore.exceptions import ClientError
 from concurrent.futures import as_completed
 
 from c7n.actions import BaseAction, ModifyVpcSecurityGroupsAction
-from c7n.exceptions import PolicyValidationError
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 from c7n.filters import (
     ValueFilter, AgeFilter, CrossAccountAccessFilter, Filter)
 import c7n.filters.vpc as net_filters
@@ -17,6 +18,7 @@ from c7n.manager import resources
 from c7n.resolver import ValuesFrom
 from c7n.query import QueryResourceManager, TypeInfo, RetryPageIterator
 from c7n import tags
+from c7n.vendored.distutils.version import LooseVersion
 from c7n.utils import (
     type_schema, local_session, chunks, snapshot_identifier, jmespath_search)
 from .aws import shape_validate
@@ -337,6 +339,13 @@ class Delete(BaseAction):
     permissions = ('redshift:DeleteCluster',)
 
     def process(self, clusters):
+        registered = [c['ClusterIdentifier'] for c in clusters
+                      if c.get('LakehouseRegistrationStatus')]
+        if registered:
+            self.log.warning(
+                "Skipping clusters registered with a lakehouse, deregister them first: %s",
+                ', '.join(registered))
+            clusters = [c for c in clusters if not c.get('LakehouseRegistrationStatus')]
         with self.executor_factory(max_workers=2) as w:
             futures = []
             for db_set in chunks(clusters, size=5):
@@ -363,10 +372,77 @@ class Delete(BaseAction):
             except ClientError as e:
                 if e.response['Error']['Code'] == "InvalidClusterState":
                     self.log.warning(
-                        "Cannot delete cluster when not 'Available' state: %s",
-                        db['ClusterIdentifier'])
+                        "Cannot delete cluster %s: %s",
+                        db['ClusterIdentifier'], e.response['Error'].get('Message', ''))
                     continue
                 raise
+
+
+@Redshift.action_registry.register('set-lakehouse')
+class SetLakehouse(BaseAction):
+    """Register a cluster with Amazon Redshift federated permissions, or deregister it
+
+    A cluster registered with a lakehouse cannot be deleted until it is
+    deregistered, which takes a while, so run this ahead of a ``delete``.
+
+    :example:
+
+    .. code-block:: yaml
+
+            policies:
+              - name: redshift-deregister-lakehouse
+                resource: redshift
+                filters:
+                  - LakehouseRegistrationStatus: present
+                  - "tag:delete-me": present
+                actions:
+                  - type: set-lakehouse
+                    registration: deregister
+    """
+
+    schema = type_schema(
+        'set-lakehouse',
+        required=['registration'],
+        registration={'enum': ['register', 'deregister']},
+        **{'catalog-name': {'type': 'string'}})
+
+    permissions = ('redshift:ModifyLakehouseConfiguration',)
+
+    botocore_min_version = '1.41.2'
+
+    def validate(self):
+        if LooseVersion(botocore.__version__) < LooseVersion(self.botocore_min_version):
+            raise PolicyValidationError(
+                "'set-lakehouse' action requires botocore version "
+                f'{self.botocore_min_version} or above. '
+                f'Installed version is {botocore.__version__}.')
+        if self.data['registration'] == 'register' and not self.data.get('catalog-name'):
+            raise PolicyValidationError(
+                "set-lakehouse with registration: register needs a catalog-name on %s" % (
+                    self.manager.data,))
+        return self
+
+    def process(self, clusters):
+        client = local_session(self.manager.session_factory).client('redshift')
+        register = self.data['registration'] == 'register'
+        params = {'LakehouseRegistration': 'Register' if register else 'Deregister'}
+        if register:
+            params['CatalogName'] = self.data['catalog-name']
+        failed = []
+        for c in clusters:
+            try:
+                self.manager.retry(
+                    client.modify_lakehouse_configuration,
+                    ClusterIdentifier=c['ClusterIdentifier'], **params)
+            except client.exceptions.ClusterNotFoundFault:
+                continue
+            except ClientError as e:
+                self.log.error(
+                    "set-lakehouse failed for %s: %s", c['ClusterIdentifier'], e)
+                failed.append(c['ClusterIdentifier'])
+        if failed:
+            raise PolicyExecutionError(
+                "set-lakehouse failed for %s" % ', '.join(failed))
 
 
 @Redshift.action_registry.register('retention')

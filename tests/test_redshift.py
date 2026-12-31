@@ -1,7 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 from .common import BaseTest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 import time
 import datetime
 import logging
@@ -9,6 +9,8 @@ from c7n.testing import mock_datetime_now
 from dateutil import parser
 import c7n.resources.redshift
 import c7n.filters.backup
+from botocore.client import BaseClient
+from c7n.exceptions import PolicyExecutionError, PolicyValidationError
 
 
 class TestRedshift(BaseTest):
@@ -167,6 +169,7 @@ class TestRedshift(BaseTest):
 
     def test_redshift_delete(self):
         factory = self.replay_flight_data("test_redshift_delete")
+        output = self.capture_logging("custodian.actions", level=logging.WARNING)
         p = self.load_policy(
             {
                 "name": "redshift-ssl",
@@ -178,6 +181,120 @@ class TestRedshift(BaseTest):
         )
         resources = p.run()
         self.assertEqual(len(resources), 1)
+        self.assertIn(
+            "Cannot delete cluster c7n-test: There is an operation running on the Cluster",
+            output.getvalue())
+
+    def api_calls(self, operation):
+        calls = []
+        make_api_call = BaseClient._make_api_call
+
+        def record(client, name, params):
+            if name == operation:
+                calls.append(params)
+            return make_api_call(client, name, params)
+
+        patcher = patch.object(BaseClient, "_make_api_call", autospec=True, side_effect=record)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_redshift_delete_skips_lakehouse(self):
+        factory = self.replay_flight_data("test_redshift_delete_lakehouse")
+        output = self.capture_logging("custodian.actions", level=logging.WARNING)
+        deletes = self.api_calls("DeleteCluster")
+        p = self.load_policy(
+            {
+                "name": "redshift-delete",
+                "resource": "redshift",
+                "actions": [{"type": "delete", "skip-snapshot": True}],
+            },
+            session_factory=factory,
+        )
+        resources = p.run()
+        self.assertEqual(len(resources), 2)
+        self.assertEqual([d["ClusterIdentifier"] for d in deletes], ["c7n-plain"])
+        self.assertIn("deregister them first: c7n-lake", output.getvalue())
+
+    def test_redshift_set_lakehouse(self):
+        factory = self.replay_flight_data("test_redshift_set_lakehouse")
+        calls = self.api_calls("ModifyLakehouseConfiguration")
+        p = self.load_policy(
+            {
+                "name": "redshift-deregister-lakehouse",
+                "resource": "redshift",
+                "filters": [{"LakehouseRegistrationStatus": "present"}],
+                "actions": [{"type": "set-lakehouse", "registration": "deregister"}],
+            },
+            session_factory=factory,
+        )
+        resources = p.run()
+        self.assertEqual(len(resources), 1)
+        self.assertEqual(
+            calls, [{"ClusterIdentifier": "c7n-lake", "LakehouseRegistration": "Deregister"}])
+
+    def test_redshift_set_lakehouse_register(self):
+        factory = self.replay_flight_data("test_redshift_set_lakehouse_register")
+        calls = self.api_calls("ModifyLakehouseConfiguration")
+        p = self.load_policy(
+            {
+                "name": "redshift-register-lakehouse",
+                "resource": "redshift",
+                "actions": [{
+                    "type": "set-lakehouse",
+                    "registration": "register",
+                    "catalog-name": "c7nlake",
+                }],
+            },
+            session_factory=factory,
+        )
+        resources = p.run()
+        self.assertEqual(len(resources), 2)
+        self.assertEqual(
+            [(c["ClusterIdentifier"], c["LakehouseRegistration"], c["CatalogName"]) for c in calls],
+            [("c7n-gone", "Register", "c7nlake"), ("c7n-plain", "Register", "c7nlake")])
+
+    def test_redshift_set_lakehouse_failure(self):
+        factory = self.replay_flight_data("test_redshift_set_lakehouse_failure")
+        calls = self.api_calls("ModifyLakehouseConfiguration")
+        p = self.load_policy(
+            {
+                "name": "redshift-deregister-lakehouse",
+                "resource": "redshift",
+                "actions": [{"type": "set-lakehouse", "registration": "deregister"}],
+            },
+            session_factory=factory,
+        )
+        with self.assertRaises(PolicyExecutionError) as e:
+            p.run()
+        self.assertIn("c7n-denied", str(e.exception))
+        self.assertEqual(
+            [c["ClusterIdentifier"] for c in calls], ["c7n-denied", "c7n-lake"])
+
+    def test_redshift_set_lakehouse_botocore_version(self):
+        with patch("c7n.resources.redshift.botocore.__version__", "1.41.1"):
+            with self.assertRaises(PolicyValidationError) as e:
+                self.load_policy({
+                    "name": "redshift-deregister-lakehouse",
+                    "resource": "redshift",
+                    "actions": [{"type": "set-lakehouse", "registration": "deregister"}],
+                })
+        self.assertIn("requires botocore version 1.41.2", str(e.exception))
+
+    def test_redshift_set_lakehouse_register_needs_catalog(self):
+        with self.assertRaises(PolicyValidationError):
+            self.load_policy({
+                "name": "redshift-register-lakehouse",
+                "resource": "redshift",
+                "actions": [{"type": "set-lakehouse", "registration": "register"}],
+            })
+        p = self.load_policy({
+            "name": "redshift-register-lakehouse",
+            "resource": "redshift",
+            "actions": [{
+                "type": "set-lakehouse", "registration": "register", "catalog-name": "c7nlake"}],
+        })
+        self.assertEqual(p.resource_manager.actions[0].data["catalog-name"], "c7nlake")
 
     def test_redshift_default_vpc(self):
         session_factory = self.replay_flight_data("test_redshift_default_vpc")

@@ -1,0 +1,16 @@
+{
+    "status_code": 404,
+    "data": {
+        "Error": {
+            "Code": "ClusterNotFound",
+            "Message": "Cluster c7n-gone not found.",
+            "Type": "Sender"
+        },
+        "ResponseMetadata": {
+            "RequestId": "7f3b1c2e-5a4d-4c8e-9b1a-2d6e0f9a8c31",
+            "HTTPStatusCode": 404,
+            "HTTPHeaders": {},
+            "RetryAttempts": 0
+        }
+    }
+}
