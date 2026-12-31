@@ -1,5 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import time
+
 from c7n.actions import BaseAction
 from c7n.manager import resources
 from c7n.filters.kms import KmsRelatedFilter
@@ -139,17 +141,6 @@ class DescribeVault(DescribeSource):
     def augment(self, resources):
         return universal_augment(self.manager, super(DescribeVault, self).augment(resources))
 
-    def get_resources(self, resource_ids, cache=True):
-        client = local_session(self.manager.session_factory).client('backup')
-        resources = []
-        for rid in resource_ids:
-            try:
-                resources.append(
-                    client.describe_backup_vault(BackupVaultName=rid))
-            except client.exceptions.ResourceNotFoundException:
-                continue
-        return resources
-
 
 @resources.register('backup-vault')
 class BackupVault(QueryResourceManager):
@@ -157,6 +148,7 @@ class BackupVault(QueryResourceManager):
     class resource_type(TypeInfo):
         service = 'backup'
         enum_spec = ('list_backup_vaults', 'BackupVaultList', None)
+        detail_spec = ('describe_backup_vault', 'BackupVaultName', 'BackupVaultName', None)
         name = id = 'BackupVaultName'
         arn = 'BackupVaultArn'
         arn_type = 'backup-vault'
@@ -206,14 +198,30 @@ class BackupVaultDeleteAction(BaseAction):
         "backup:DeleteRecoveryPoint",
         "backup:DeleteBackupVault",
     )
+    poll_interval = 10
+    max_polls = 30
 
     def process(self, resources):
         client = local_session(self.manager.session_factory).client(
             self.manager.get_model().service
         )
+        vault_names = [r['BackupVaultName'] for r in resources]
 
-        for r in resources:
-            self.process_resource(client, r)
+        # Without `remove-recovery-points`, a non-empty vault makes the delete
+        # call raise, which is surfaced to the user.
+        timed_out = set()
+        if self.data.get("remove-recovery-points", False):
+            emptying = [n for n in vault_names if self.delete_recovery_points(client, n)]
+            timed_out = self.wait_for_recovery_points_deleted(client, emptying)
+
+        for name in vault_names:
+            if name in timed_out:
+                continue
+            self.manager.retry(
+                client.delete_backup_vault,
+                BackupVaultName=name,
+                ignore_err_codes=('ResourceNotFoundException',),
+            )
 
     def get_recovery_points_for_vault(self, client, backup_vault_name):
         recovery_points = []
@@ -227,24 +235,29 @@ class BackupVaultDeleteAction(BaseAction):
 
         return recovery_points
 
-    def process_resource(self, client, resource):
-        backup_vault_name = resource['BackupVaultName']
+    def delete_recovery_points(self, client, backup_vault_name):
+        recovery_points = self.get_recovery_points_for_vault(client, backup_vault_name)
+        for recovery_point_arn in recovery_points:
+            self.manager.retry(
+                client.delete_recovery_point,
+                BackupVaultName=backup_vault_name,
+                RecoveryPointArn=recovery_point_arn,
+                ignore_err_codes=('ResourceNotFoundException',),
+            )
+        return bool(recovery_points)
 
-        # Without `remove-recovery-points`, a non-empty vault makes the delete
-        # call raise, which is surfaced to the user.
-        if self.data.get("remove-recovery-points", False):
-            for recovery_point_arn in self.get_recovery_points_for_vault(
-                client, backup_vault_name
-            ):
-                self.manager.retry(
-                    client.delete_recovery_point,
-                    BackupVaultName=backup_vault_name,
-                    RecoveryPointArn=recovery_point_arn,
-                    ignore_err_codes=('ResourceNotFoundException',),
-                )
-
-        self.manager.retry(
-            client.delete_backup_vault,
-            BackupVaultName=backup_vault_name,
-            ignore_err_codes=('ResourceNotFoundException',),
-        )
+    def wait_for_recovery_points_deleted(self, client, vault_names):
+        # Recovery point deletion is asynchronous; a vault delete fails until they're gone.
+        pending = set(vault_names)
+        for attempt in range(self.max_polls):
+            if not pending:
+                break
+            if attempt:
+                time.sleep(self.poll_interval)
+            pending = {n for n in pending if self.get_recovery_points_for_vault(client, n)}
+        if pending:
+            self.log.warning(
+                "Timed out waiting for recovery points to delete, skipping backup vaults: %s",
+                ", ".join(sorted(pending)),
+            )
+        return pending

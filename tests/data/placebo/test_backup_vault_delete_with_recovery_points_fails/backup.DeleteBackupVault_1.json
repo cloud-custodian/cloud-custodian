@@ -1,11 +1,12 @@
 {
-  "status_code": 400,
-  "data": {
-    "Error": {
-      "Code": "InvalidRequestException",
-      "Message": "Backup vault cannot be deleted while it still has recovery points"
-    },
-    "ResponseMetadata": {},
-    "message": "Backup vault cannot be deleted while it still has recovery points"
-  }
+    "status_code": 400,
+    "data": {
+        "Error": {
+            "Message": "Backup vault cannot be deleted because it contains recovery points.",
+            "Code": "InvalidRequestException"
+        },
+        "ResponseMetadata": {},
+        "Code": "ERROR_9101",
+        "Message": "Backup vault cannot be deleted because it contains recovery points."
+    }
 }

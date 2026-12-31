@@ -1,0 +1,23 @@
+{
+    "status_code": 200,
+    "data": {
+        "ResponseMetadata": {},
+        "BackupVaultName": "c7n-test-busy-wahoo",
+        "BackupVaultArn": "arn:aws:backup:us-east-1:644160558196:backup-vault:c7n-test-busy-wahoo",
+        "VaultType": "BACKUP_VAULT",
+        "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+        "CreationDate": {
+            "__class__": "datetime",
+            "year": 2026,
+            "month": 12,
+            "day": 15,
+            "hour": 13,
+            "minute": 29,
+            "second": 33,
+            "microsecond": 646000
+        },
+        "CreatorRequestId": "a809795c-c31c-4e57-9568-327d7589d484",
+        "NumberOfRecoveryPoints": 0,
+        "Locked": false
+    }
+}

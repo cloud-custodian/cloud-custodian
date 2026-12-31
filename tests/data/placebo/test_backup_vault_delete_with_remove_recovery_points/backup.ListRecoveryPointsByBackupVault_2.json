@@ -1,0 +1,55 @@
+{
+    "status_code": 200,
+    "data": {
+        "ResponseMetadata": {},
+        "RecoveryPoints": [
+            {
+                "RecoveryPointArn": "arn:aws:backup:us-east-1:644160558196:recovery-point:6f3bfe23-ff70-4111-88ed-f1716896c739",
+                "BackupVaultName": "c7n-test-devoted-doberman",
+                "BackupVaultArn": "arn:aws:backup:us-east-1:644160558196:backup-vault:c7n-test-devoted-doberman",
+                "ResourceArn": "arn:aws:dynamodb:us-east-1:644160558196:table/c7n-test-devoted-doberman",
+                "ResourceType": "DynamoDB",
+                "IamRoleArn": "arn:aws:iam::644160558196:role/c7n-test-devoted-doberman",
+                "Status": "DELETING",
+                "CreationDate": {
+                    "__class__": "datetime",
+                    "year": 2026,
+                    "month": 12,
+                    "day": 15,
+                    "hour": 14,
+                    "minute": 54,
+                    "second": 30,
+                    "microsecond": 581000
+                },
+                "InitiationDate": {
+                    "__class__": "datetime",
+                    "year": 2026,
+                    "month": 12,
+                    "day": 15,
+                    "hour": 14,
+                    "minute": 54,
+                    "second": 30,
+                    "microsecond": 990000
+                },
+                "CompletionDate": {
+                    "__class__": "datetime",
+                    "year": 2026,
+                    "month": 12,
+                    "day": 15,
+                    "hour": 15,
+                    "minute": 6,
+                    "second": 37,
+                    "microsecond": 122000
+                },
+                "BackupSizeInBytes": 0,
+                "CalculatedLifecycle": {},
+                "Lifecycle": {},
+                "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+                "IsEncrypted": true,
+                "IsParent": false,
+                "ResourceName": "c7n-test-devoted-doberman",
+                "VaultType": "BACKUP_VAULT"
+            }
+        ]
+    }
+}

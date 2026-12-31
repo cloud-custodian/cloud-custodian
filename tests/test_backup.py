@@ -1,6 +1,10 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
+import pytest
 from botocore.exceptions import ClientError
+from pytest_terraform import terraform
+
+from c7n.resources import backup
 
 from .common import BaseTest
 
@@ -129,130 +133,125 @@ class BackupPlanTest(BaseTest):
         self.assertNotIn(resources[0]['BackupPlanId'], plan_ids)
 
 
-class BackupVaultTest(BaseTest):
-    def test_backup_get_resources(self):
-        factory = self.replay_flight_data('test_backup_vault_get_resources')
-        p = self.load_policy(
-            {"name": "backup-vault", "resource": "backup-vault"}, session_factory=factory
-        )
-        resources = p.resource_manager.get_resources(['Default'])
-        self.assertEqual(resources[0]['Tags'], [{'Key': 'target-tag', 'Value': 'target-value'}])
+def vault_names(factory):
+    vaults = factory().client("backup").list_backup_vaults().get('BackupVaultList', [])
+    return [v['BackupVaultName'] for v in vaults]
 
-    def test_backup_vault_tag_untag(self):
-        factory = self.replay_flight_data("test_backup_vault_tag_untag")
-        p = self.load_policy(
-            {
-                "name": "backup-vault-tag",
-                "resource": "backup-vault",
-                "filters": [{"tag:target-tag": "present"}],
-                "actions": [
-                    {"type": "remove-tag", "tags": ["target-tag"]},
-                ],
-            },
-            session_factory=factory,
-        )
-        resources = p.run()
-        self.assertEqual(len(resources), 1)
-        client = factory().client("backup")
-        tag = client.list_tags(ResourceArn=resources[0]['BackupVaultArn'])
-        self.assertEqual(len(tag.get('Tags')), 0)
 
-    def test_backup_vault_kms_filter(self):
-        session_factory = self.replay_flight_data('test_backup_vault_kms_filter')
-        kms = session_factory().client('kms')
-        p = self.load_policy(
-            {
-                'name': 'test-backup-vault-kms-filter',
-                'resource': 'backup-vault',
-                'filters': [
-                    {'type': 'kms-key', 'key': 'c7n:AliasName', 'value': 'alias/aws/backup'}
-                ],
-            },
-            session_factory=session_factory,
-        )
-        resources = p.run()
-        self.assertEqual(len(resources), 1)
-        aliases = kms.list_aliases(KeyId=resources[0]['EncryptionKeyArn'])
-        self.assertEqual(aliases['Aliases'][0]['AliasName'], 'alias/aws/backup')
+@terraform('backup_vault_get_resources')
+def test_backup_vault_get_resources(test, backup_vault_get_resources):
+    factory = test.replay_flight_data('test_backup_vault_get_resources')
+    name = backup_vault_get_resources['aws_backup_vault.test.name']
+    p = test.load_policy(
+        {"name": "backup-vault", "resource": "backup-vault"}, session_factory=factory
+    )
+    resources = p.resource_manager.get_resources([name])
+    assert len(resources) == 1
+    assert resources[0]['BackupVaultArn'] == backup_vault_get_resources[
+        'aws_backup_vault.test.arn']
+    assert resources[0]['Tags'] == [{'Key': 'target-tag', 'Value': 'target-value'}]
 
-    def test_backup_vault_delete(self):
-        factory = self.replay_flight_data("test_backup_vault_delete")
-        p = self.load_policy(
-            {
-                "name": "backup-vault-delete",
-                "resource": "backup-vault",
-                "filters": [
-                    {
-                        "type": "value",
-                        "key": "BackupVaultName",
-                        "value": "test-backup-vault",
-                    },
-                ],
-                "actions": [
-                    {"type": "delete"},
-                ],
-            },
-            session_factory=factory,
-        )
-        resources = p.run()
-        self.assertEqual(len(resources), 1)
 
-        # Verify the backup vault was deleted
-        client = factory().client("backup")
-        vaults = client.list_backup_vaults().get('BackupVaultList', [])
-        vault_names = [v['BackupVaultName'] for v in vaults]
-        self.assertNotIn(resources[0]['BackupVaultName'], vault_names)
+@terraform('backup_vault_tag_untag')
+def test_backup_vault_tag_untag(test, backup_vault_tag_untag):
+    factory = test.replay_flight_data("test_backup_vault_tag_untag")
+    p = test.load_policy(
+        {
+            "name": "backup-vault-tag",
+            "resource": "backup-vault",
+            "filters": [
+                {"BackupVaultName": backup_vault_tag_untag['aws_backup_vault.test.name']},
+                {"tag:target-tag": "present"},
+            ],
+            "actions": [
+                {"type": "remove-tag", "tags": ["target-tag"]},
+            ],
+        },
+        session_factory=factory,
+    )
+    resources = p.run()
+    assert len(resources) == 1
+    client = factory().client("backup")
+    tags = client.list_tags(ResourceArn=resources[0]['BackupVaultArn'])
+    assert tags.get('Tags') == {}
 
-    def test_backup_vault_delete_with_recovery_points_fails(self):
-        factory = self.replay_flight_data("test_backup_vault_delete_with_recovery_points_fails")
-        p = self.load_policy(
-            {
-                "name": "backup-vault-delete",
-                "resource": "backup-vault",
-                "filters": [
-                    {
-                        "type": "value",
-                        "key": "BackupVaultName",
-                        "value": "test-backup-vault",
-                    },
-                ],
-                "actions": [
-                    {"type": "delete"},
-                ],
-            },
-            session_factory=factory,
-        )
-        with self.assertRaises(ClientError) as ctx:
-            p.run()
-        self.assertEqual(ctx.exception.response['Error']['Code'], 'InvalidRequestException')
 
-    def test_backup_vault_delete_with_remove_recovery_points(self):
-        factory = self.replay_flight_data("test_backup_vault_delete_with_remove_recovery_points")
-        p = self.load_policy(
-            {
-                "name": "backup-vault-delete",
-                "resource": "backup-vault",
-                "filters": [
-                    {
-                        "type": "value",
-                        "key": "BackupVaultName",
-                        "value": "test-backup-vault",
-                    },
-                ],
-                "actions": [
-                    {
-                        "type": "delete",
-                        "remove-recovery-points": True,
-                    },
-                ],
-            },
-            session_factory=factory,
-        )
-        resources = p.run()
-        self.assertEqual(len(resources), 1)
+@terraform('backup_vault_kms_filter')
+def test_backup_vault_kms_filter(test, backup_vault_kms_filter):
+    factory = test.replay_flight_data('test_backup_vault_kms_filter')
+    p = test.load_policy(
+        {
+            'name': 'test-backup-vault-kms-filter',
+            'resource': 'backup-vault',
+            'filters': [
+                {'BackupVaultName': backup_vault_kms_filter['aws_backup_vault.test.name']},
+                {'type': 'kms-key', 'key': 'c7n:AliasName', 'value': 'alias/aws/backup'},
+            ],
+        },
+        session_factory=factory,
+    )
+    resources = p.run()
+    assert len(resources) == 1
+    assert resources[0]['EncryptionKeyArn'] == backup_vault_kms_filter[
+        'aws_backup_vault.test.kms_key_arn']
 
-        # Verify the backup vault was deleted
-        client = factory().client("backup")
-        vaults = client.list_backup_vaults().get('BackupVaultList', [])
-        vault_names = [v['BackupVaultName'] for v in vaults]
-        self.assertNotIn(resources[0]['BackupVaultName'], vault_names)
+
+@terraform('backup_vault_delete')
+def test_backup_vault_delete(test, backup_vault_delete):
+    factory = test.replay_flight_data("test_backup_vault_delete")
+    name = backup_vault_delete['aws_backup_vault.test.name']
+    p = test.load_policy(
+        {
+            "name": "backup-vault-delete",
+            "resource": "backup-vault",
+            "filters": [{"BackupVaultName": name}],
+            "actions": [{"type": "delete"}],
+        },
+        session_factory=factory,
+    )
+    resources = p.run()
+    assert len(resources) == 1
+    assert name not in vault_names(factory)
+
+
+@terraform('backup_vault_delete_recovery_points_fails')
+def test_backup_vault_delete_with_recovery_points_fails(
+    test, backup_vault_delete_recovery_points_fails
+):
+    factory = test.replay_flight_data("test_backup_vault_delete_with_recovery_points_fails")
+    name = backup_vault_delete_recovery_points_fails['aws_backup_vault.test.name']
+    p = test.load_policy(
+        {
+            "name": "backup-vault-delete",
+            "resource": "backup-vault",
+            "filters": [{"BackupVaultName": name}],
+            "actions": [{"type": "delete"}],
+        },
+        session_factory=factory,
+    )
+    with pytest.raises(ClientError) as excinfo:
+        p.run()
+    assert excinfo.value.response['Error']['Code'] == 'InvalidRequestException'
+
+
+@terraform('backup_vault_delete_remove_recovery_points')
+def test_backup_vault_delete_with_remove_recovery_points(
+    test, backup_vault_delete_remove_recovery_points
+):
+    factory = test.replay_flight_data("test_backup_vault_delete_with_remove_recovery_points")
+    if not test.recording:
+        test.patch(backup.time, 'sleep', lambda _: None)
+    name = backup_vault_delete_remove_recovery_points['aws_backup_vault.test.name']
+    p = test.load_policy(
+        {
+            "name": "backup-vault-delete",
+            "resource": "backup-vault",
+            "filters": [{"BackupVaultName": name}],
+            "actions": [{"type": "delete", "remove-recovery-points": True}],
+        },
+        session_factory=factory,
+    )
+    resources = p.run()
+    assert len(resources) == 1
+    assert resources[0]['NumberOfRecoveryPoints'] > 0
+    assert name not in vault_names(factory)

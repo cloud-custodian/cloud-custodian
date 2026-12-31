@@ -1,0 +1,33 @@
+{
+    "pytest-terraform": 1,
+    "outputs": {},
+    "resources": {
+        "aws_backup_vault": {
+            "test": {
+                "arn": "arn:aws:backup:us-east-1:644160558196:backup-vault:c7n-test-busy-wahoo",
+                "force_destroy": true,
+                "id": "c7n-test-busy-wahoo",
+                "kms_key_arn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+                "name": "c7n-test-busy-wahoo",
+                "recovery_points": 0,
+                "region": "us-east-1",
+                "tags": {
+                    "target-tag": "target-value"
+                },
+                "tags_all": {
+                    "target-tag": "target-value"
+                },
+                "timeouts": null
+            }
+        },
+        "random_pet": {
+            "vault": {
+                "id": "c7n-test-busy-wahoo",
+                "keepers": null,
+                "length": 2,
+                "prefix": "c7n-test",
+                "separator": "-"
+            }
+        }
+    }
+}

@@ -1,0 +1,23 @@
+{
+    "status_code": 200,
+    "data": {
+        "ResponseMetadata": {},
+        "BackupVaultName": "c7n-test-deciding-foal",
+        "BackupVaultArn": "arn:aws:backup:us-east-1:644160558196:backup-vault:c7n-test-deciding-foal",
+        "VaultType": "BACKUP_VAULT",
+        "EncryptionKeyArn": "arn:aws:kms:us-east-1:644160558196:key/944cf094-c7e5-417c-b1ec-6c00e12c9cfa",
+        "CreationDate": {
+            "__class__": "datetime",
+            "year": 2026,
+            "month": 12,
+            "day": 15,
+            "hour": 13,
+            "minute": 32,
+            "second": 54,
+            "microsecond": 594000
+        },
+        "CreatorRequestId": "280cd77b-fc50-4a7f-9cd7-58ec08164e7c",
+        "NumberOfRecoveryPoints": 0,
+        "Locked": false
+    }
+}
