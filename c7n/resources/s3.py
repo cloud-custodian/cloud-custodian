@@ -36,6 +36,7 @@ import time
 import threading
 import ssl
 
+import botocore
 from botocore.client import Config
 from botocore.exceptions import (
     ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError)
@@ -67,6 +68,7 @@ from c7n.utils import (
     chunks, local_session, set_annotation, type_schema, filter_empty,
     dumps, format_string_values, get_account_alias_from_sts)
 from c7n.resources.aws import inspect_bucket_region
+from c7n.vendored.distutils.version import LooseVersion
 
 
 log = logging.getLogger('custodian.s3')
@@ -1775,6 +1777,103 @@ class SetPublicBlock(BucketActionBase):
                 config[key] = self.data.get('state', True)
         s3.put_public_access_block(
             Bucket=bucket['Name'], PublicAccessBlockConfiguration=config)
+
+
+DEFAULT_STORAGE_CLASSES = ['STANDARD', 'INTELLIGENT_TIERING']
+
+
+def validate_default_storage_class_sdk():
+    minimum = '1.44.14'
+    if LooseVersion(botocore.__version__) < LooseVersion(minimum):
+        raise PolicyValidationError(
+            f'S3 default storage class requires botocore {minimum} or above. '
+            f'Installed version is {botocore.__version__}.')
+
+
+@filters.register('default-storage-class')
+class DefaultStorageClass(Filter):
+    """Match the default storage class for new objects in an S3 bucket.
+
+    S3 returns STANDARD when no default has been set.
+
+    :example:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: s3-standard-buckets
+            resource: aws.s3
+            filters:
+              - type: default-storage-class
+                value: STANDARD
+    """
+
+    schema = type_schema(
+        'default-storage-class', required=['value'],
+        value={'type': 'string', 'enum': DEFAULT_STORAGE_CLASSES})
+    permissions = ('s3:GetBucketDefaultStorageClass',)
+    annotation_key = 'c7n:DefaultStorageClass'
+
+    def validate(self):
+        # A type-only filter can also match the shorthand value filter schema.
+        if 'value' not in self.data:
+            raise PolicyValidationError('default-storage-class requires a value')
+        validate_default_storage_class_sdk()
+        return self
+
+    def process(self, buckets, event=None):
+        with self.executor_factory(max_workers=2) as workers:
+            return [b for b in workers.map(self.process_bucket, buckets) if b is not None]
+
+    def process_bucket(self, bucket):
+        if self.annotation_key not in bucket:
+            client = bucket_client(local_session(self.manager.session_factory), bucket)
+            response = client.get_bucket_default_storage_class(Bucket=bucket['Name'])
+            bucket[self.annotation_key] = response[
+                'DefaultStorageClassConfiguration']['DefaultStorageClass']
+        if bucket[self.annotation_key] == self.data['value']:
+            return bucket
+
+
+@actions.register('set-default-storage-class')
+class SetDefaultStorageClass(BucketActionBase):
+    """Set the storage class for new objects uploaded without an explicit class.
+
+    Existing objects retain their storage class. Use STANDARD to reset the default.
+
+    :example:
+
+    .. code-block:: yaml
+
+        policies:
+          - name: s3-enable-intelligent-tiering
+            resource: aws.s3
+            filters:
+              - type: default-storage-class
+                value: STANDARD
+            actions:
+              - type: set-default-storage-class
+                value: INTELLIGENT_TIERING
+    """
+
+    schema = type_schema(
+        'set-default-storage-class', required=['value'],
+        value={'type': 'string', 'enum': DEFAULT_STORAGE_CLASSES})
+    permissions = ('s3:PutBucketDefaultStorageClass',)
+
+    def validate(self):
+        validate_default_storage_class_sdk()
+        return self
+
+    def process_bucket(self, bucket):
+        value = self.data['value']
+        if bucket.get(DefaultStorageClass.annotation_key) == value:
+            return
+        client = bucket_client(local_session(self.manager.session_factory), bucket)
+        client.put_bucket_default_storage_class(
+            Bucket=bucket['Name'],
+            DefaultStorageClassConfiguration={'DefaultStorageClass': value})
+        bucket[DefaultStorageClass.annotation_key] = value
 
 
 @actions.register('toggle-versioning')

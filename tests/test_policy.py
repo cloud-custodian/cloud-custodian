@@ -297,6 +297,8 @@ class PolicyMetaLint(BaseTest):
 
         whitelist = set(('AwsS3Object', 'Container'))
         todo = set((
+            # Additional resource shape from the botocore model update.
+            'GcpResource',
             # q2 2026
             'AzureResource',
             # q2 2025
