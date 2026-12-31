@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import itertools
+import json
 from c7n_gcp.filters.iampolicy import IamPolicyFilter
 from c7n_gcp.filters.metrics import ALIGNERS, REDUCERS, GCPMetricsFilter
 from c7n_gcp.filters.recommender import RecommenderFilter
@@ -549,6 +550,27 @@ class OrgPoliciesFilter(ListItemFilter):
         return policies
 
 
+def _is_service_disabled(ex):
+    """Whether a 403 HttpError indicates the API is disabled on the project."""
+    if ex.status_code != 403:
+        return False
+    try:
+        error = json.loads(ex.content).get('error', {})
+    except (ValueError, TypeError, AttributeError):
+        return False
+    if any(
+        isinstance(d, dict) and d.get('reason') == 'SERVICE_DISABLED'
+        for d in error.get('details', ())
+    ):
+        return True
+    if any(
+        isinstance(e, dict) and e.get('reason') == 'accessNotConfigured'
+        for e in error.get('errors', ())
+    ):
+        return True
+    return False
+
+
 @Project.filter_registry.register('access-approval')
 class AccessApprovalFilter(ValueFilter):
     """Filter Resources based on access approval configuration
@@ -581,7 +603,8 @@ class AccessApprovalFilter(ValueFilter):
         except HttpError as ex:
             if (ex.status_code == 400
                 and ex.reason == "Precondition check failed.") \
-                    or (ex.status_code == 404):
+                    or (ex.status_code == 404) \
+                    or _is_service_disabled(ex):
                 # For above exceptions, it implies that access approval is
                 # not enabled, so we return an empty setting.
                 access_approval = {}

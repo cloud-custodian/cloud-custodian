@@ -1,6 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 import datetime
+import json
 import logging
 import os
 import sys
@@ -9,6 +10,7 @@ from unittest import mock
 
 import google.auth
 from google.auth.transport.requests import AuthorizedSession
+from googleapiclient.errors import HttpError
 import pytest
 from pytest_terraform import terraform
 
@@ -1069,6 +1071,140 @@ class TestAccessApprovalFilter(BaseTest):
         )
         resources = p.run()
         self.assertEqual(len(resources), 1)
+
+    @staticmethod
+    def _make_http_error(status, payload):
+        return HttpError(
+            mock.Mock(status=status, reason=payload['error']['message']),
+            json.dumps(payload).encode('utf-8'),
+        )
+
+    def test_access_approval_api_disabled_service_disabled(self):
+        p = self.load_policy(
+            {'name': 'gcp-access-approval-api-disabled',
+             'resource': 'gcp.project',
+             'filters': [{
+                 'type': 'access-approval',
+                 'key': 'name',
+                 'value': 'absent'}]},
+        )
+        disabled_err = self._make_http_error(
+            403,
+            {
+                'error': {
+                    'code': 403,
+                    'message': (
+                        'Access Approval API has not been used in project '
+                        'proj-disabled before or it is disabled.'
+                    ),
+                    'status': 'PERMISSION_DENIED',
+                    'details': [
+                        {
+                            '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+                            'reason': 'SERVICE_DISABLED',
+                            'domain': 'googleapis.com',
+                            'metadata': {
+                                'consumer': 'projects/proj-disabled',
+                                'service': 'accessapproval.googleapis.com',
+                            },
+                        }
+                    ],
+                }
+            },
+        )
+        client = mock.Mock()
+        client.execute_command.side_effect = [
+            {'name': 'projects/proj-enabled/accessApprovalSettings'},
+            disabled_err,
+        ]
+        session = mock.Mock()
+        session.client.return_value = client
+
+        projects = [
+            {'projectId': 'proj-enabled'},
+            {'projectId': 'proj-disabled'},
+        ]
+        with mock.patch(
+            'c7n_gcp.resources.resourcemanager.local_session',
+            return_value=session,
+        ):
+            matched = p.resource_manager.filter_resources(projects)
+
+        self.assertEqual(matched, [{'projectId': 'proj-disabled'}])
+
+    def test_access_approval_api_disabled_access_not_configured(self):
+        p = self.load_policy(
+            {'name': 'gcp-access-approval-access-not-configured',
+             'resource': 'gcp.project',
+             'filters': [{
+                 'type': 'access-approval',
+                 'key': 'name',
+                 'value': 'absent'}]},
+        )
+        not_configured_err = self._make_http_error(
+            403,
+            {
+                'error': {
+                    'code': 403,
+                    'message': 'Access Not Configured.',
+                    'errors': [
+                        {
+                            'domain': 'usageLimits',
+                            'reason': 'accessNotConfigured',
+                            'message': 'Access Not Configured.',
+                        }
+                    ],
+                }
+            },
+        )
+        client = mock.Mock()
+        client.execute_command.side_effect = not_configured_err
+        session = mock.Mock()
+        session.client.return_value = client
+
+        with mock.patch(
+            'c7n_gcp.resources.resourcemanager.local_session',
+            return_value=session,
+        ):
+            matched = p.resource_manager.filter_resources([{'projectId': 'proj-unconfigured'}])
+
+        self.assertEqual(matched, [{'projectId': 'proj-unconfigured'}])
+
+    def test_access_approval_permission_denied_raises(self):
+        p = self.load_policy(
+            {'name': 'gcp-access-approval-permission-denied',
+             'resource': 'gcp.project',
+             'filters': [{
+                 'type': 'access-approval',
+                 'key': 'name',
+                 'value': 'absent'}]},
+        )
+        perm_err = self._make_http_error(
+            403,
+            {
+                'error': {
+                    'code': 403,
+                    'message': (
+                        "Permission 'accessapproval.settings.get' denied on resource "
+                        "'projects/my-disabled-project/accessApprovalSettings'."
+                    ),
+                    'status': 'PERMISSION_DENIED',
+                }
+            },
+        )
+        client = mock.Mock()
+        client.execute_command.side_effect = perm_err
+        session = mock.Mock()
+        session.client.return_value = client
+
+        with mock.patch(
+            'c7n_gcp.resources.resourcemanager.local_session',
+            return_value=session,
+        ):
+            with self.assertRaises(HttpError) as raised:
+                p.resource_manager.filter_resources([{'projectId': 'my-disabled-project'}])
+
+        self.assertIs(raised.exception, perm_err)
 
 
 class TestEssentialContactsFilter(BaseTest):
