@@ -1495,6 +1495,43 @@ class TestStop(BaseTest):
         )
         self.assertEqual(instances[0]["State"]["Name"], "terminated")
 
+    def test_ephemeral_uses_root_device_type(self):
+        # https://github.com/cloud-custodian/cloud-custodian/issues/11118
+        # the root device name varies by ami (ie. /dev/sda2), the type is what counts
+        is_ephemeral = ec2.EphemeralInstanceFilter.is_ephemeral
+        self.assertFalse(is_ephemeral({
+            'RootDeviceName': '/dev/sda2', 'RootDeviceType': 'ebs',
+            'BlockDeviceMappings': [{'DeviceName': '/dev/sda2', 'Ebs': {}}]}))
+        self.assertTrue(is_ephemeral({
+            'RootDeviceName': '/dev/sda1', 'RootDeviceType': 'instance-store',
+            'BlockDeviceMappings': []}))
+        # a record without RootDeviceType is treated as persistent
+        self.assertFalse(is_ephemeral({'RootDeviceName': '/dev/sda1'}))
+
+    def test_ec2_stop_ebs_instance_with_nonstandard_root_device(self):
+        # https://github.com/cloud-custodian/cloud-custodian/issues/11118
+        # misclassified as instance-store the ebs instance was never stopped, and
+        # was terminated if terminate-ephemeral was set.
+        def instance(iid, root_name, root_type, ebs):
+            return {
+                'InstanceId': iid, 'State': {'Name': 'running'},
+                'RootDeviceName': root_name, 'RootDeviceType': root_type,
+                'BlockDeviceMappings': (
+                    [{'DeviceName': root_name, 'Ebs': {}}] if ebs else [])}
+
+        factory = mock.MagicMock()
+        factory.region = 'us-east-1'
+        client = factory().client('ec2')
+        policy = self.load_policy(
+            {'name': 'stop', 'resource': 'ec2',
+             'actions': [{'type': 'stop', 'terminate-ephemeral': True}]},
+            session_factory=factory)
+        policy.resource_manager.actions[0].process([
+            instance('i-ebs', '/dev/sda2', 'ebs', True),
+            instance('i-store', '/dev/sda1', 'instance-store', False)])
+        client.stop_instances.assert_called_once_with(InstanceIds=['i-ebs'])
+        client.terminate_instances.assert_called_once_with(InstanceIds=['i-store'])
+
 
 class TestReboot(BaseTest):
 
