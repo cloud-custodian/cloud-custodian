@@ -132,6 +132,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # ratchet:actions/checkout@v4
+      - name: Lint Dockerfiles
+        shell: bash
+        run: |
+          for f in docker/*; do
+            echo "$f"
+            docker buildx build --check -f "$f" .
+          done
+
       - name: c7n build and test
         uses: ./.github/composites/docker-build-push
         with:
