@@ -1,0 +1,1490 @@
+{
+    "version": 1,
+    "interactions": [
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=2.0, subscriptionReadRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "252669bc-d6a2-4110-8fc0-164fb80e0169"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: FD6FD4EF375B4034BFDAC9F3CB8DA9DA Ref B: CHI261140508054 Ref C: 2026-12-07T15:17:12Z"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:11 GMT"
+                    ],
+                    "content-length": [
+                        "1109"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-bastion-vnet",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet",
+                        "etag": "W/\"ac8542e8-1069-41df-873e-29b5efd6764a\"",
+                        "type": "Microsoft.Network/virtualNetworks",
+                        "location": "southcentralus",
+                        "properties": {
+                            "provisioningState": "Succeeded",
+                            "resourceGuid": "7f8bb611-31c2-464b-9ce6-a548173a4c66",
+                            "addressSpace": {
+                                "addressPrefixes": [
+                                    "10.0.0.0/16"
+                                ]
+                            },
+                            "privateEndpointVNetPolicies": "Disabled",
+                            "subnets": [
+                                {
+                                    "name": "default",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/default",
+                                    "etag": "W/\"ac8542e8-1069-41df-873e-29b5efd6764a\"",
+                                    "properties": {
+                                        "provisioningState": "Succeeded",
+                                        "addressPrefix": "10.0.1.0/24",
+                                        "delegations": [],
+                                        "privateEndpointNetworkPolicies": "Disabled",
+                                        "privateLinkServiceNetworkPolicies": "Enabled"
+                                    },
+                                    "type": "Microsoft.Network/virtualNetworks/subnets"
+                                }
+                            ],
+                            "virtualNetworkPeerings": [],
+                            "enableDdosProtection": false
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/publicIPAddresses/cctest-bastion-existing-pip?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "8ad34a1a-7e69-41f1-a4d1-e0e878895756"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: A2D84A0F0A724446BF9FD16F312F81B9 Ref B: CHI261140512062 Ref C: 2026-12-07T15:17:12Z"
+                    ],
+                    "etag": [
+                        "W/\"f9a62fcf-cd68-486a-8bb9-9d87925cadc9\""
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:12 GMT"
+                    ],
+                    "content-length": [
+                        "697"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-bastion-existing-pip",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/publicIPAddresses/cctest-bastion-existing-pip",
+                        "etag": "W/\"f9a62fcf-cd68-486a-8bb9-9d87925cadc9\"",
+                        "location": "southcentralus",
+                        "properties": {
+                            "provisioningState": "Succeeded",
+                            "resourceGuid": "79204b4e-7712-4121-be01-0dbacffb2eb0",
+                            "ipAddress": "20.225.102.94",
+                            "publicIPAddressVersion": "IPv4",
+                            "publicIPAllocationMethod": "Static",
+                            "idleTimeoutInMinutes": 4,
+                            "ipTags": [],
+                            "ddosSettings": {
+                                "protectionMode": "VirtualNetworkInherited"
+                            }
+                        },
+                        "type": "Microsoft.Network/publicIPAddresses",
+                        "sku": {
+                            "name": "Standard",
+                            "tier": "Regional"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 404,
+                    "message": "Not Found"
+                },
+                "headers": {
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-failure-cause": [
+                        "gateway"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 324465BB8464454B8FDD68CD4C605D43 Ref B: CHI261140510054 Ref C: 2026-12-07T15:17:12Z"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:12 GMT"
+                    ],
+                    "content-length": [
+                        "264"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "error": {
+                            "code": "ResourceNotFound",
+                            "message": "The Resource 'Microsoft.Network/bastionHosts/cctest-bastion' under resource group 'test_subscription-bastion-host-existing-network' was not found. For more details please go to https://aka.ms/ARMResourceNotFoundFix"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47?api-version=2022-12-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 2BD8B470F137461DA9DB894FD0709218 Ref B: CHI261140510025 Ref C: 2026-12-07T15:17:13Z"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:12 GMT"
+                    ],
+                    "content-length": [
+                        "529"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47",
+                        "authorizationSource": "RoleBased",
+                        "managedByTenants": [
+                            {
+                                "tenantId": "00000000-0000-0000-0000-000000000003"
+                            }
+                        ],
+                        "subscriptionId": "ea42f556-5106-4743-99b0-c129bfa71a47",
+                        "tenantId": "00000000-0000-0000-0000-000000000003",
+                        "displayName": "Stacklet Dev 2",
+                        "state": "Enabled",
+                        "subscriptionPolicies": {
+                            "locationPlacementId": "Public_2014-09-01",
+                            "quotaId": "PayAsYouGo_2014-09-01",
+                            "spendingLimit": "Off"
+                        },
+                        "promotions": [
+                            {
+                                "category": "freetier",
+                                "endDateTime": "2025-09-13T21:06:45.7634916Z"
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 404,
+                    "message": "Not Found"
+                },
+                "headers": {
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-failure-cause": [
+                        "gateway"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: FAA9B4D5A8034A3781FBA049357A72CE Ref B: CHI261140504040 Ref C: 2026-12-07T15:17:13Z"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:13 GMT"
+                    ],
+                    "content-length": [
+                        "264"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "error": {
+                            "code": "ResourceNotFound",
+                            "message": "The Resource 'Microsoft.Network/bastionHosts/cctest-bastion' under resource group 'test_subscription-bastion-host-existing-network' was not found. For more details please go to https://aka.ms/ARMResourceNotFoundFix"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=2.0, subscriptionReadRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "e6054e65-61f8-4af4-8401-85473ab2a89a"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: E57128672DD147B6B0E71879C6156415 Ref B: CHI261140508034 Ref C: 2026-12-07T15:17:14Z"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:13 GMT"
+                    ],
+                    "content-length": [
+                        "1109"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-bastion-vnet",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet",
+                        "etag": "W/\"ac8542e8-1069-41df-873e-29b5efd6764a\"",
+                        "type": "Microsoft.Network/virtualNetworks",
+                        "location": "southcentralus",
+                        "properties": {
+                            "provisioningState": "Succeeded",
+                            "resourceGuid": "7f8bb611-31c2-464b-9ce6-a548173a4c66",
+                            "addressSpace": {
+                                "addressPrefixes": [
+                                    "10.0.0.0/16"
+                                ]
+                            },
+                            "privateEndpointVNetPolicies": "Disabled",
+                            "subnets": [
+                                {
+                                    "name": "default",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/default",
+                                    "etag": "W/\"ac8542e8-1069-41df-873e-29b5efd6764a\"",
+                                    "properties": {
+                                        "provisioningState": "Succeeded",
+                                        "addressPrefix": "10.0.1.0/24",
+                                        "delegations": [],
+                                        "privateEndpointNetworkPolicies": "Disabled",
+                                        "privateLinkServiceNetworkPolicies": "Enabled"
+                                    },
+                                    "type": "Microsoft.Network/virtualNetworks/subnets"
+                                }
+                            ],
+                            "virtualNetworkPeerings": [],
+                            "enableDdosProtection": false
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "PUT",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/AzureBastionSubnet?api-version=2024-05-01",
+                "body": "mock_body",
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 201,
+                    "message": "Created"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:14 GMT"
+                    ],
+                    "azure-asyncoperation": [
+                        "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/3e2a58f1-c27f-4172-aad4-9c89d04ad3c6?api-version=2024-05-01&t=639322534348444181&c=redacted&s=redacted&h=redacted"
+                    ],
+                    "content-length": [
+                        "528"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-writes": [
+                        "199"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationRatePct=0.1, operationConcurrencyPct=0.3, subscriptionWriteRatePct=0.1, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-writes": [
+                        "2999"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 1B927F70A714489F8547E192DC82712D Ref B: CHI261140503042 Ref C: 2026-12-07T15:17:14Z"
+                    ],
+                    "azure-asyncnotification": [
+                        "Enabled"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "521d51b4-b14a-44d4-9968-a205ecc434f6"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "AzureBastionSubnet",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/AzureBastionSubnet",
+                        "etag": "W/\"ba0d0a88-d22f-4a9c-b8ac-feb17ddf5d0e\"",
+                        "properties": {
+                            "provisioningState": "Updating",
+                            "addressPrefix": "10.0.0.0/26",
+                            "delegations": [],
+                            "privateEndpointNetworkPolicies": "Disabled",
+                            "privateLinkServiceNetworkPolicies": "Enabled"
+                        },
+                        "type": "Microsoft.Network/virtualNetworks/subnets"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/3e2a58f1-c27f-4172-aad4-9c89d04ad3c6?api-version=2024-05-01&t=639322534348444181&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "02f570e9-6fef-483e-ad69-56b6a8004949"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 4BB1BE57765542FFA3F8F951B43E6685 Ref B: CH1AA2030813036 Ref C: 2026-12-07T15:17:15Z"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:14 GMT"
+                    ],
+                    "content-length": [
+                        "22"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "Succeeded"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/AzureBastionSubnet?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:14 GMT"
+                    ],
+                    "content-length": [
+                        "529"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: A35CB7065C5D421397D6D236B795F69D Ref B: CHI261140507025 Ref C: 2026-12-07T15:17:15Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "etag": [
+                        "W/\"fab92969-a59e-433a-87dd-a866947c90b4\""
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "421c7b7f-1b41-4f3c-927d-9a1410f8497f"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "AzureBastionSubnet",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/AzureBastionSubnet",
+                        "etag": "W/\"fab92969-a59e-433a-87dd-a866947c90b4\"",
+                        "properties": {
+                            "provisioningState": "Succeeded",
+                            "addressPrefix": "10.0.0.0/26",
+                            "delegations": [],
+                            "privateEndpointNetworkPolicies": "Disabled",
+                            "privateLinkServiceNetworkPolicies": "Enabled"
+                        },
+                        "type": "Microsoft.Network/virtualNetworks/subnets"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "PUT",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion?api-version=2024-05-01",
+                "body": "mock_body",
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 201,
+                    "message": "Created"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:15 GMT"
+                    ],
+                    "azure-asyncoperation": [
+                        "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted"
+                    ],
+                    "content-length": [
+                        "1507"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-writes": [
+                        "199"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationRatePct=0.1, operationConcurrencyPct=0.3, subscriptionWriteRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-writes": [
+                        "2999"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: DB252742377B4F05B97B9760B5B642A4 Ref B: CHI261140509042 Ref C: 2026-12-07T15:17:15Z"
+                    ],
+                    "azure-asyncnotification": [
+                        "Enabled"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "5d8d5416-3349-4123-be3d-b02973c1f0a3"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-bastion",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion",
+                        "etag": "W/\"0a831948-fa38-466c-9eb9-5efd463e95a5\"",
+                        "type": "Microsoft.Network/bastionHosts",
+                        "location": "southcentralus",
+                        "properties": {
+                            "provisioningState": "Updating",
+                            "scaleUnits": 2,
+                            "publicUri": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/publicIPAddresses/cctest-bastion-existing-pip",
+                            "ipConfigurations": [
+                                {
+                                    "name": "IpConf",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion/bastionHostIpConfigurations/IpConf",
+                                    "etag": "W/\"0a831948-fa38-466c-9eb9-5efd463e95a5\"",
+                                    "type": "Microsoft.Network/bastionHosts/bastionHostIpConfigurations",
+                                    "properties": {
+                                        "provisioningState": "Succeeded",
+                                        "privateIPAllocationMethod": "Dynamic",
+                                        "publicIPAddress": {
+                                            "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/publicIPAddresses/cctest-bastion-existing-pip"
+                                        },
+                                        "subnet": {
+                                            "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/AzureBastionSubnet"
+                                        }
+                                    }
+                                }
+                            ]
+                        },
+                        "sku": {
+                            "name": "Basic"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:16 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationRatePct=0.1, operationConcurrencyPct=0.5, subscriptionReadRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 817362DBE4B24FE68F143F7C2BAF63D3 Ref B: CHI261140501040 Ref C: 2026-12-07T15:17:16Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "655f4977-dac7-4889-bfb4-e01bed63217c"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:26 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationRatePct=0.2, operationConcurrencyPct=0.5, subscriptionReadRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 9E233E5ED48E47C8834B173210351769 Ref B: CHI261140505034 Ref C: 2026-12-07T15:17:26Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "66391822-5db2-4f21-9650-40b14004fe4d"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:17:46 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 837E469679EE4CB2B5902BB447F81396 Ref B: CHI261140501036 Ref C: 2026-12-07T15:17:47Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "77bc7544-dfe9-46bd-a99c-b8e9a085cca2"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:18:07 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.2, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 7B43C35CB4C945B9867160064BA69E7F Ref B: CHI261140501062 Ref C: 2026-12-07T15:18:07Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "92aa7025-7531-4208-8fe3-e3715e3610b7"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:18:47 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.3, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 8B64FEC7A57D4BE389DD0FE90306A0E6 Ref B: CHI261140504052 Ref C: 2026-12-07T15:18:47Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "d6c2dff6-13ae-4fef-be29-c774010f476a"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:19:27 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.3, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 867AED3997F142ECB41F6F4B48C2AD5D Ref B: CH1AA2020617019 Ref C: 2026-12-07T15:19:28Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "1f0c1eed-6e06-4f9b-93ec-08ff727d3c4a"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:20:48 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.3, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: F05F245D4D3241F2B83F319520613B84 Ref B: CHI261140505042 Ref C: 2026-12-07T15:20:48Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "b90f0325-fd15-4a49-a091-e080dbf13db4"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:23:28 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.1, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: AE213118A61D49E696AB717F6A6D0484 Ref B: CHI261140511023 Ref C: 2026-12-07T15:23:29Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "11eafef6-ad29-49bc-8dd0-8dff07c3a488"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:25:09 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: AB1166836483487D9EEF8C4ABEFA7B59 Ref B: CHI261140502031 Ref C: 2026-12-07T15:25:09Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "129fb2fa-0eb7-4b82-8f77-fee81d03e728"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:26:50 GMT"
+                    ],
+                    "content-length": [
+                        "23"
+                    ],
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 3DF2262EB7C1484DB5B3E9A064FED20C Ref B: CHI261140512040 Ref C: 2026-12-07T15:26:50Z"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "2ed98cba-a167-4213-9451-ea1c3601099e"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "InProgress"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/providers/Microsoft.Network/locations/southcentralus/operations/9ac74b26-c4dc-4e16-860f-ca7cfe14b0ec?api-version=2024-05-01&t=639322534363072897&c=redacted&s=redacted&h=redacted",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "7d209217-49eb-4d2e-bba7-2934597fb876"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: B3A12D3681814D2386B66F573A6FA71E Ref B: CHI261140506031 Ref C: 2026-12-07T15:28:30Z"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:28:30 GMT"
+                    ],
+                    "content-length": [
+                        "22"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "status": "Succeeded"
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "c5999cec-bfb1-4725-8eed-3a61679800f8"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: D7D68A13D03440B89EB0FBBECA877DCF Ref B: CHI261140504031 Ref C: 2026-12-07T15:28:30Z"
+                    ],
+                    "etag": [
+                        "W/\"b976e17c-70e5-4b22-b7ca-9166821072bc\""
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:28:30 GMT"
+                    ],
+                    "content-length": [
+                        "1579"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-bastion",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion",
+                        "etag": "W/\"b976e17c-70e5-4b22-b7ca-9166821072bc\"",
+                        "type": "Microsoft.Network/bastionHosts",
+                        "location": "southcentralus",
+                        "properties": {
+                            "provisioningState": "Succeeded",
+                            "dnsName": "bst-888586ab-d640-4b31-9437-57b11b5c4526.bastion.azure.com",
+                            "scaleUnits": 2,
+                            "publicUri": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/publicIPAddresses/cctest-bastion-existing-pip",
+                            "ipConfigurations": [
+                                {
+                                    "name": "IpConf",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion/bastionHostIpConfigurations/IpConf",
+                                    "etag": "W/\"b976e17c-70e5-4b22-b7ca-9166821072bc\"",
+                                    "type": "Microsoft.Network/bastionHosts/bastionHostIpConfigurations",
+                                    "properties": {
+                                        "provisioningState": "Succeeded",
+                                        "privateIPAllocationMethod": "Dynamic",
+                                        "publicIPAddress": {
+                                            "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/publicIPAddresses/cctest-bastion-existing-pip"
+                                        },
+                                        "subnet": {
+                                            "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/AzureBastionSubnet"
+                                        }
+                                    }
+                                }
+                            ]
+                        },
+                        "sku": {
+                            "name": "Basic"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=0.5, subscriptionReadRatePct=0.1, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "705fa0b3-dc51-457d-8d98-d0833a9315da"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 309471F4BAFC470B9E94E3FF1F8D6AED Ref B: CHI261140510029 Ref C: 2026-12-07T15:28:31Z"
+                    ],
+                    "etag": [
+                        "W/\"b976e17c-70e5-4b22-b7ca-9166821072bc\""
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:28:30 GMT"
+                    ],
+                    "content-length": [
+                        "1579"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-bastion",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion",
+                        "etag": "W/\"b976e17c-70e5-4b22-b7ca-9166821072bc\"",
+                        "type": "Microsoft.Network/bastionHosts",
+                        "location": "southcentralus",
+                        "properties": {
+                            "provisioningState": "Succeeded",
+                            "dnsName": "bst-888586ab-d640-4b31-9437-57b11b5c4526.bastion.azure.com",
+                            "scaleUnits": 2,
+                            "publicUri": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/publicIPAddresses/cctest-bastion-existing-pip",
+                            "ipConfigurations": [
+                                {
+                                    "name": "IpConf",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/bastionHosts/cctest-bastion/bastionHostIpConfigurations/IpConf",
+                                    "etag": "W/\"b976e17c-70e5-4b22-b7ca-9166821072bc\"",
+                                    "type": "Microsoft.Network/bastionHosts/bastionHostIpConfigurations",
+                                    "properties": {
+                                        "provisioningState": "Succeeded",
+                                        "privateIPAllocationMethod": "Dynamic",
+                                        "publicIPAddress": {
+                                            "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/publicIPAddresses/cctest-bastion-existing-pip"
+                                        },
+                                        "subnet": {
+                                            "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/AzureBastionSubnet"
+                                        }
+                                    }
+                                }
+                            ]
+                        },
+                        "sku": {
+                            "name": "Basic"
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 200,
+                    "message": "OK"
+                },
+                "headers": {
+                    "x-ms-throttle-levels": [
+                        "operationConcurrencyPct=2.0, subscriptionReadRatePct=0.1, etc"
+                    ],
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-arm-service-request-id": [
+                        "6273526e-427f-43f8-bc28-902146e15820"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: 25A47C03AF33457F9B5E9EBB12B95D29 Ref B: CHI261140510029 Ref C: 2026-12-07T15:28:31Z"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:28:31 GMT"
+                    ],
+                    "content-length": [
+                        "2381"
+                    ],
+                    "x-ms-ratelimit-remaining-subscription-global-reads": [
+                        "3749"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "name": "cctest-bastion-vnet",
+                        "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet",
+                        "etag": "W/\"3667fa93-6e41-4c57-af1a-132e9a64fa09\"",
+                        "type": "Microsoft.Network/virtualNetworks",
+                        "location": "southcentralus",
+                        "properties": {
+                            "provisioningState": "Succeeded",
+                            "resourceGuid": "7f8bb611-31c2-464b-9ce6-a548173a4c66",
+                            "addressSpace": {
+                                "addressPrefixes": [
+                                    "10.0.0.0/16"
+                                ]
+                            },
+                            "privateEndpointVNetPolicies": "Disabled",
+                            "subnets": [
+                                {
+                                    "name": "default",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/default",
+                                    "etag": "W/\"3667fa93-6e41-4c57-af1a-132e9a64fa09\"",
+                                    "properties": {
+                                        "provisioningState": "Succeeded",
+                                        "addressPrefix": "10.0.1.0/24",
+                                        "delegations": [],
+                                        "privateEndpointNetworkPolicies": "Disabled",
+                                        "privateLinkServiceNetworkPolicies": "Enabled"
+                                    },
+                                    "type": "Microsoft.Network/virtualNetworks/subnets"
+                                },
+                                {
+                                    "name": "AzureBastionSubnet",
+                                    "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/virtualNetworks/cctest-bastion-vnet/subnets/AzureBastionSubnet",
+                                    "etag": "W/\"3667fa93-6e41-4c57-af1a-132e9a64fa09\"",
+                                    "properties": {
+                                        "provisioningState": "Succeeded",
+                                        "addressPrefix": "10.0.0.0/26",
+                                        "ipConfigurations": [
+                                            {
+                                                "id": "/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/TEST_SUBSCRIPTION-BASTION-HOST-EXISTING-NETWORK/providers/Microsoft.Network/bastionHosts/CCTEST-BASTION/bastionHostIpConfigurations/IPCONF"
+                                            },
+                                            {
+                                                "id": "/subscriptions/b54acc37-608e-4fe5-be2f-79177c2d8e2e/resourceGroups/ARMRG-888586AB-D640-4B31-9437-57B11B5C4526/PROVIDERS/MICROSOFT.COMPUTE/VIRTUALMACHINESCALESETS/BASTIONVMSS/VIRTUALMACHINES/0/NETWORKINTERFACES/CUSTNIC/ipConfigurations/IPCONFIG"
+                                            },
+                                            {
+                                                "id": "/subscriptions/b54acc37-608e-4fe5-be2f-79177c2d8e2e/resourceGroups/ARMRG-888586AB-D640-4B31-9437-57B11B5C4526/PROVIDERS/MICROSOFT.COMPUTE/VIRTUALMACHINESCALESETS/BASTIONVMSS/VIRTUALMACHINES/1/NETWORKINTERFACES/CUSTNIC/ipConfigurations/IPCONFIG"
+                                            }
+                                        ],
+                                        "delegations": [],
+                                        "privateEndpointNetworkPolicies": "Disabled",
+                                        "privateLinkServiceNetworkPolicies": "Enabled"
+                                    },
+                                    "type": "Microsoft.Network/virtualNetworks/subnets"
+                                }
+                            ],
+                            "virtualNetworkPeerings": [],
+                            "enableDdosProtection": false
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "request": {
+                "method": "GET",
+                "uri": "https://management.azure.com/subscriptions/ea42f556-5106-4743-99b0-c129bfa71a47/resourceGroups/test_subscription-bastion-host-existing-network/providers/Microsoft.Network/publicIPAddresses/cctest-bastion-pip?api-version=2024-05-01",
+                "body": null,
+                "headers": {}
+            },
+            "response": {
+                "status": {
+                    "code": 404,
+                    "message": "Not Found"
+                },
+                "headers": {
+                    "x-cache": [
+                        "CONFIG_NOCACHE"
+                    ],
+                    "x-ms-failure-cause": [
+                        "gateway"
+                    ],
+                    "x-msedge-ref": [
+                        "Ref A: C90F1836DAD14E218A016E3DA6D931C9 Ref B: CHI261140506025 Ref C: 2026-12-07T15:28:31Z"
+                    ],
+                    "content-type": [
+                        "application/json; charset=utf-8"
+                    ],
+                    "cache-control": [
+                        "no-cache"
+                    ],
+                    "date": [
+                        "Mon, 07 Dec 2026 15:28:31 GMT"
+                    ],
+                    "content-length": [
+                        "273"
+                    ]
+                },
+                "body": {
+                    "data": {
+                        "error": {
+                            "code": "ResourceNotFound",
+                            "message": "The Resource 'Microsoft.Network/publicIPAddresses/cctest-bastion-pip' under resource group 'test_subscription-bastion-host-existing-network' was not found. For more details please go to https://aka.ms/ARMResourceNotFoundFix"
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}
