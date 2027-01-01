@@ -3,6 +3,8 @@
 import copy
 from unittest import mock
 import os
+import stat
+import sys
 
 import botocore.session
 import pytest
@@ -185,6 +187,22 @@ class OrgTest(TestUtils):
         self.assertEqual(
             log_output.getvalue().strip(),
             "Policy resource counts Counter({'compute': 96, 'serverless': 48})")
+
+    @pytest.mark.skipif(sys.platform == 'win32', reason="posix file modes")
+    def test_run_default_cache_dir_private(self):
+        run_dir = self.setup_run_dir()
+        self.patch(org, 'logging', mock.MagicMock())
+        self.patch(org, 'run_account', mock.MagicMock(return_value=({}, True)))
+        self.change_cwd(run_dir)
+        self.change_environment(HOME=run_dir)
+        self.addCleanup(os.umask, os.umask(0o022))
+        result = CliRunner().invoke(
+            org.cli,
+            ['run', '-c', 'accounts.yml', '-u', 'policies.yml', '--debug', '-s', 'output'],
+            catch_exceptions=False)
+        self.assertEqual(result.exit_code, 0)
+        cache_dir = os.path.join(run_dir, '.cache', 'c7n-org')
+        self.assertEqual(stat.S_IMODE(os.stat(cache_dir).st_mode), 0o700)
 
     def test_filter_policies(self):
         d = {'policies': [

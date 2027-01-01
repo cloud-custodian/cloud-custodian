@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import os
 import pickle
 import sqlite3
+import stat
 import sys
 from unittest import TestCase
 
@@ -101,10 +102,58 @@ def test_sqlkv_parent_dir_create(tmp_path):
     assert os.path.exists(os.path.dirname(cache_path))
 
 
+@pytest.fixture
+def default_umask():
+    umask = os.umask(0o022)
+    yield
+    os.umask(umask)
+
+
+def file_mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason="posix file modes")
+def test_sqlkv_create_private(tmp_path, default_umask):
+    cache_path = tmp_path / ".cache" / "cache.db"
+    with cache.SqlKvCache(config.Bag(cache=cache_path, cache_period=60)) as kv:
+        kv.save("key", "value")
+        assert kv.get("key") == "value"
+    assert file_mode(cache_path.parent) == 0o700
+    assert file_mode(cache_path) == 0o600
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason="posix file modes")
+def test_sqlkv_existing_mode_unchanged(tmp_path, default_umask):
+    cache_path = tmp_path / "shared" / "cache.db"
+    cache_path.parent.mkdir()
+    cache_path.parent.chmod(0o775)
+    with closing(sqlite3.connect(cache_path)) as conn:
+        conn.execute(cache.SqlKvCache.create_table)
+    cache_path.chmod(0o664)
+
+    with cache.SqlKvCache(config.Bag(cache=cache_path, cache_period=60)) as kv:
+        kv.save("key", "value")
+        assert kv.get("key") == "value"
+    assert file_mode(cache_path.parent) == 0o775
+    assert file_mode(cache_path) == 0o664
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason="posix file modes")
+def test_sqlkv_empty_file_kept(tmp_path, default_umask):
+    cache_path = tmp_path / "cache.db"
+    cache_path.touch()
+    cache_path.chmod(0o660)
+    with cache.SqlKvCache(config.Bag(cache=cache_path, cache_period=60)) as kv:
+        kv.save("key", "value")
+        assert kv.get("key") == "value"
+    assert file_mode(cache_path) == 0o660
+
+
 @pytest.mark.skipif(
     sys.platform == 'win32',
     reason="windows can't remove a recently created but closed file")
-def test_sqlkv_convert(tmp_path):
+def test_sqlkv_convert(tmp_path, default_umask):
     cache_path = tmp_path / "cache2.db"
     with open(cache_path, 'wb') as fh:
         pickle.dump({'kv': 'abc'}, fh)
@@ -114,6 +163,7 @@ def test_sqlkv_convert(tmp_path):
     kv.close()
     with open(cache_path, 'rb') as fh:
         assert fh.read(15) == b"SQLite format 3"
+    assert file_mode(cache_path) == 0o600
 
 
 def test_sqlkv_save_locked(tmp_path, caplog):
