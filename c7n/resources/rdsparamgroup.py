@@ -108,8 +108,10 @@ class ParameterGroupFilter(ParameterFilter):
             pg_values = self.get_pg_values(name)
 
             if self.match(pg_values):
-                resource.setdefault(self.policy_annotation, []).append(
-                    self.data.get('key'))
+                key = self.data['key']
+                resource.setdefault(self.policy_annotation, []).append(key)
+                resource.setdefault('c7n:MatchedDBParameterValues', {})[key] = (
+                    self.get_resource_value(key, pg_values))
                 results.append(resource)
 
         return results
@@ -118,6 +120,9 @@ class ParameterGroupFilter(ParameterFilter):
 @pg_filters.register('db-parameter')
 class PGParameterFilter(PGMixin, ParameterGroupFilter):
     """ Filter by parameters.
+
+    Matched parameter names are listed in ``c7n:MatchedDBParameter`` and their
+    values are recorded by name in ``c7n:MatchedDBParameterValues``.
 
     :example:
 
@@ -145,6 +150,9 @@ class PGParameterFilter(PGMixin, ParameterGroupFilter):
 @pg_cluster_filters.register('db-parameter')
 class PGClusterParameterFilter(PGClusterMixin, ParameterGroupFilter):
     """ Filter by parameters.
+
+    Matched parameter names are listed in ``c7n:MatchedDBParameter`` and their
+    values are recorded by name in ``c7n:MatchedDBParameterValues``.
 
     :example:
 
