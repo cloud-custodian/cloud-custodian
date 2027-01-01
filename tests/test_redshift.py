@@ -542,6 +542,37 @@ class TestRedshiftSnapshot(BaseTest):
         resources = p.run()
         self.assertEqual(len(resources), 2)
 
+    def test_redshift_snapshot_get_arns_prefers_resource_arn(self):
+        p = self.load_policy(
+            {"name": "rs-snap-arns", "resource": "aws.redshift-snapshot"},
+            config={"account_id": "", "region": "us-east-1"},
+        )
+        manager = p.resource_manager
+        arn = (
+            "arn:aws:redshift:us-east-1:123456789012:"
+            "snapshot:my-cluster/my-snapshot"
+        )
+        self.assertEqual(
+            manager.get_arns(
+                [
+                    {
+                        "SnapshotIdentifier": "my-snapshot",
+                        "ClusterIdentifier": "my-cluster",
+                        "SnapshotArn": arn,
+                    },
+                    {
+                        "SnapshotIdentifier": "other-snapshot",
+                        "ClusterIdentifier": "other-cluster",
+                    },
+                ]
+            ),
+            [
+                arn,
+                "arn:aws:redshift:us-east-1::snapshot:"
+                "other-cluster/other-snapshot",
+            ],
+        )
+
     def test_redshift_snapshot_delete(self):
         factory = self.replay_flight_data("test_redshift_snapshot_delete")
         p = self.load_policy(
