@@ -1370,7 +1370,7 @@ def run(config, use, output_dir, accounts, not_accounts, tags, region,
     if not cache_path:
         cache_path = os.path.expanduser("~/.cache/c7n-org")
         if not os.path.exists(cache_path):
-            os.makedirs(cache_path)
+            os.makedirs(cache_path, mode=0o700, exist_ok=True)
 
     output_dir = initialize_provider_output(custodian_config, output_dir, region)
 

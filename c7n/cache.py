@@ -140,12 +140,17 @@ class SqlKvCache(Cache):
         if os.path.exists(self.cache_path):
             with open(self.cache_path, 'rb') as fh:
                 header = fh.read(15)
-                if header != b'SQLite format 3':
+                # an empty file is a new cache, possibly just created by another process
+                if header and header != b'SQLite format 3':
                     log.debug('removing old cache file')
                     os.remove(self.cache_path)
         elif not os.path.exists(os.path.dirname(self.cache_path)):
             # parent directory creation
-            os.makedirs(os.path.dirname(self.cache_path))
+            os.makedirs(os.path.dirname(self.cache_path), mode=0o700, exist_ok=True)
+        if not os.path.exists(self.cache_path):
+            # The cache holds resource descriptions, so create it readable only
+            # by its owner. sqlite3.connect would use the process umask.
+            os.close(os.open(self.cache_path, os.O_RDWR | os.O_CREAT, 0o600))
         self.conn = sqlite3.connect(self.cache_path)
         self.conn.execute(self.create_table)
         with self.conn as cursor:
