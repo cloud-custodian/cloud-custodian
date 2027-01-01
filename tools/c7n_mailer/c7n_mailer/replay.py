@@ -237,6 +237,8 @@ def main():
         config = yaml.load(fh.read(), Loader=yaml.SafeLoader)
 
     jsonschema.validate(config, CONFIG_SCHEMA)
+    # Keep the policy-message region separate from the mailer's delivery defaults.
+    replay_region = config.get("region", os.environ.get("AWS_REGION"))
     setup_defaults(config)
     config["templates_folders"] = default_templates
 
@@ -249,14 +251,8 @@ def main():
             json_dump_file=options.json_dump_file,
         )
     else:
-        try:
-            region = config["region"]
-        except KeyError:
-            region = os.environ["AWS_REGION"]
-        except KeyError:
-            region = "us-east-1"
         raw = mimic_sqs(
-            region,
+            replay_region or config["region"],
             options.policy_file,
             options.policy_name,
             options.notify_index,
