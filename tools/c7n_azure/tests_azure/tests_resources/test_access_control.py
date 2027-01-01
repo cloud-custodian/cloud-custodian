@@ -1,7 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 from ..azure_common import BaseTest, arm_template
-from c7n_azure.resources.access_control import ScopeFilter
+from c7n_azure.resources.access_control import RoleDefinition, ScopeFilter
 from unittest.mock import patch, MagicMock
 
 
@@ -31,6 +31,11 @@ class AccessControlTest(BaseTest):
             }, validate=True)
 
             self.assertTrue(p)
+
+    def test_role_definition_report_fields(self):
+        fields = RoleDefinition.resource_type.default_report_fields
+        self.assertIn('type', fields)
+        self.assertIn('properties.type', fields)
 
     def test_validate_role_definitions_schema(self):
         with self.sign_out_patch():
