@@ -593,15 +593,14 @@ class Tag(TagValueResolver, Action):
 
     def process(self, resources):
         # Legacy
-        msg = self.data.get('msg')
-        msg = self.data.get('value') or msg
+        msg = self.data.get('value', self.data.get('msg'))
 
         tag = self.data.get('tag', DEFAULT_TAG)
         tag = self.data.get('key') or tag
 
         # Support setting multiple tags in a single go with a mapping
         spec_map = dict(self.data.get('tags') or {})
-        if msg:
+        if msg is not None:
             spec_map[tag] = msg
 
         batch_size = self.data.get('batch_size', self.batch_size)
@@ -1045,15 +1044,14 @@ class UniversalTag(Tag):
         self.id_key = self.manager.get_model().id
 
         # Legacy
-        msg = self.data.get('msg')
-        msg = self.data.get('value') or msg
+        msg = self.data.get('value', self.data.get('msg'))
 
         tag = self.data.get('tag', DEFAULT_TAG)
         tag = self.data.get('key') or tag
 
         # Support setting multiple tags in a single go with a mapping
         spec_map = dict(self.data.get('tags', {}))
-        if msg:
+        if msg is not None:
             spec_map[tag] = msg
 
         batch_size = self.data.get('batch_size', self.batch_size)
