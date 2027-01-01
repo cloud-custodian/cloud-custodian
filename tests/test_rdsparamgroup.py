@@ -1,7 +1,9 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
-from .common import BaseTest, functional
 from botocore.exceptions import ClientError
+
+from c7n.resources.rdsparamgroup import PGClusterParameterFilter
+from .common import BaseTest, functional
 
 
 class RDSParamGroupTest(BaseTest):
@@ -169,9 +171,45 @@ class RDSParamGroupTest(BaseTest):
 
         resources = policy.resource_manager.resources()
         self.assertEqual(len(resources), 1)
+        self.assertEqual(resources[0]["c7n:MatchedDBParameter"], ["tls_version"])
+        self.assertEqual(
+            resources[0]["c7n:MatchedDBParameterValues"], {"tls_version": "TLSv1.2"}
+        )
 
 
 class RDSClusterParamGroupTest(BaseTest):
+
+    def test_matched_parameter_values(self):
+        params = [
+            {"ParameterName": "character_set_client", "ParameterValue": "utf8",
+             "DataType": "string"},
+            {"ParameterName": "max_connections", "ParameterValue": "100",
+             "DataType": "integer"},
+            {"ParameterName": "tls_version", "ParameterValue": "TLSv1.3",
+             "DataType": "list"},
+        ]
+        self.patch(PGClusterParameterFilter, "get_param_list", lambda self, pg: params)
+        policy = self.load_policy({
+            "name": "cluster-parameter-values",
+            "resource": "rds-cluster-param-group",
+            "filters": [{"or": [
+                {"type": "db-parameter", "key": "character_set_client",
+                 "op": "in", "value": ["utf8mb4", "utf8"]},
+                {"type": "db-parameter", "key": "max_connections",
+                 "op": "lt", "value": 200},
+                {"type": "db-parameter", "key": "tls_version", "value": "TLSv1.2"},
+            ]}],
+        })
+        resources = policy.resource_manager.filter_resources(
+            [{"DBClusterParameterGroupName": "example"}]
+        )
+        self.assertEqual(
+            resources[0]["c7n:MatchedDBParameter"], ["character_set_client", "max_connections"]
+        )
+        self.assertEqual(
+            resources[0]["c7n:MatchedDBParameterValues"],
+            {"character_set_client": "utf8", "max_connections": 100},
+        )
 
     @functional
     def test_rdsclusterparamgroup_delete(self):
