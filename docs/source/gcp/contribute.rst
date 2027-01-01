@@ -230,6 +230,14 @@ For example:
     export GOOGLE_APPLICATION_CREDENTIALS=data/credentials.json
     pytest tools/c7n_gcp/tests -n auto
 
+.. note::
+
+    ``pytest`` automatically loads ``test.env`` via ``pytest-env`` (configured in
+    ``pyproject.toml``), which overrides shell environment variables with the
+    committed dummy values. When running live tests, either put your overrides in
+    a local ``.env`` file (loaded after ``test.env``) or pass ``-p no:env`` to
+    ``pytest`` so your exported environment variables are used instead.
+
 
 Updating Existing Tests
 -----------------------
