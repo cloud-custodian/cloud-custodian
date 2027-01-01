@@ -1726,7 +1726,7 @@ requires-dist = [
     { name = "adal", specifier = ">=1.2.6,<2.0.0" },
     { name = "applicationinsights", specifier = ">=0.11.9,<1.0.0" },
     { name = "apscheduler", specifier = ">=3.6.3,<4.0.0" },
-    { name = "azure-cosmos", specifier = ">=3.1.2,<5.0.0" },
+    { name = "azure-cosmos", specifier = ">=4.0.0,<5.0.0" },
     { name = "azure-cosmosdb-table", specifier = ">=1.0.6,<2.0.0" },
     { name = "azure-functions", specifier = ">=1.0.8,<2.0.0" },
     { name = "azure-graphrbac", specifier = ">=0.61.1,<1.0.0" },
