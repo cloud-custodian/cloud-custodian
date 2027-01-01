@@ -166,7 +166,7 @@ class SessionTest(BaseTest):
     @patch('azure.identity.ClientSecretCredential.get_token')
     @patch('c7n_azure.session.log.error')
     def test_initialize_session_authentication_error(self, mock_log, mock_cred):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(RuntimeError):
             adal_err = AdalError("test")
             adal_err.error_response = {'error': 'test'}
             err = AuthenticationError('test')
@@ -235,7 +235,7 @@ class SessionTest(BaseTest):
     @patch('msrestazure.azure_active_directory.MSIAuthentication.__init__')
     @patch('c7n_azure.session.log.error')
     def test_initialize_session_msi_authentication_error(self, mock_log, mock_cred):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(RuntimeError):
             mock_cred.side_effect = HTTPError()
 
             with patch.dict(os.environ,
@@ -465,7 +465,7 @@ class SessionTest(BaseTest):
     @patch('c7n_azure.session.get_keyvault_secret')
     @patch('c7n_azure.session.log.error')
     def test_initialize_session_kv_authentication_error(self, mock_log, mock_get_kv_secret):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(RuntimeError):
             mock_get_kv_secret.side_effect = HTTPError()
 
             with patch.dict(os.environ,

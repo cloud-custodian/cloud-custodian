@@ -59,13 +59,15 @@ class ProviderTest(BaseTest):
                 self.assertEqual(cloud_endpoints.endpoints.active_directory_resource_id,
                          session.resource_endpoint)
 
-    def test_exit_on_nonexistent_azure_cloud(self):
+    def test_error_on_nonexistent_azure_cloud(self):
         with patch('c7n_azure.session.Session.get_subscription_id'):
-            with pytest.raises(SystemExit) as exit:
+            with pytest.raises(ValueError, match='not recognized'):
                 options = Config.empty(regions=['InvalidCloudName'])
                 azure = Azure()
                 azure.initialize(options)
-                azure.get_session_factory(options)()
 
-        self.assertEqual(SystemExit, exit.type)
-        self.assertEqual(1, exit.value.code)
+    def test_error_on_multiple_azure_clouds(self):
+        options = Config.empty(regions=['AzureCloud', 'AzureChinaCloud'])
+        azure = Azure()
+        with pytest.raises(ValueError, match='Multiple Azure Clouds'):
+            azure.initialize(options)
