@@ -159,7 +159,7 @@ class RoleDefinition(QueryResourceManager):
             'properties.description',
             'id',
             'name',
-            'type'
+            'type',
             'properties.type',
             'properties.permissions'
         )
