@@ -146,7 +146,7 @@ class SqlKvCache(Cache):
                     os.remove(self.cache_path)
         elif not os.path.exists(os.path.dirname(self.cache_path)):
             # parent directory creation
-            os.makedirs(os.path.dirname(self.cache_path), mode=0o700)
+            os.makedirs(os.path.dirname(self.cache_path), mode=0o700, exist_ok=True)
         if not os.path.exists(self.cache_path):
             # The cache holds resource descriptions, so create it readable only
             # by its owner. sqlite3.connect would use the process umask.

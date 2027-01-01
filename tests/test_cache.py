@@ -102,6 +102,21 @@ def test_sqlkv_parent_dir_create(tmp_path):
     assert os.path.exists(os.path.dirname(cache_path))
 
 
+def test_sqlkv_parent_dir_create_race(tmp_path, monkeypatch):
+    makedirs = os.makedirs
+
+    def lose_race(path, *args, **kw):
+        # another process creates the directory right after we looked for it
+        makedirs(path)
+        makedirs(path, *args, **kw)
+
+    monkeypatch.setattr(cache.os, "makedirs", lose_race)
+    cache_path = tmp_path / ".cache" / "cache.db"
+    with cache.SqlKvCache(config.Bag(cache=cache_path, cache_period=60)) as kv:
+        kv.save("key", "value")
+        assert kv.get("key") == "value"
+
+
 @pytest.fixture
 def default_umask():
     umask = os.umask(0o022)
