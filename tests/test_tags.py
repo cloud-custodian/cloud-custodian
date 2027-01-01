@@ -688,6 +688,29 @@ class CopyRelatedResourceTag(BaseTest):
         self.assertRaises(PolicyValidationError, self.load_policy, policy)
 
 
+@pytest.mark.parametrize("value, expected", [(0, "0"), (False, "False"), ("", "")])
+@pytest.mark.parametrize("resource", ["ec2", "rds"])
+def test_explicit_scalar_tag_value(test, resource, value, expected):
+    session_factory = MagicMock()
+    session_factory.region = 'us-east-1'
+    client = session_factory().client.return_value
+    client.tag_resources.return_value = {}
+    policy = test.load_policy(
+        {"name": "set-tag", "resource": resource,
+         "actions": [{"type": "tag", "key": "Setting", "value": value}]},
+        session_factory=session_factory)
+    action = policy.resource_manager.actions[0]
+
+    if resource == "ec2":
+        action.process([{"InstanceId": "i-1"}])
+        client.create_tags.assert_called_once_with(
+            Resources=["i-1"], Tags=[{"Key": "Setting", "Value": expected}], DryRun=False)
+    else:
+        action.process([{"DBInstanceIdentifier": "db1", "DBInstanceArn": "arn:db1"}])
+        client.tag_resources.assert_called_once_with(
+            ResourceARNList=["arn:db1"], Tags={"Setting": expected})
+
+
 class TagValueSchemaTest(BaseTest):
     """Tag values are strings, but unquoted YAML scalars have always been
     accepted and coerced. The fallback is a newer field and stays strict.
