@@ -812,7 +812,8 @@ class RedshiftSnapshot(QueryResourceManager):
     def get_arns(self, resources):
         arns = []
         for r in resources:
-            arns.append(self.generate_arn(r['ClusterIdentifier'] + '/' + r[self.get_model().id]))
+            arns.append(r.get('SnapshotArn') or self.generate_arn(
+                r['ClusterIdentifier'] + '/' + r[self.get_model().id]))
         return arns
 
 
