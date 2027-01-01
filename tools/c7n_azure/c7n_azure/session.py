@@ -6,7 +6,6 @@ import inspect
 import json
 import logging
 import os
-import sys
 import types
 
 from azure.common.credentials import BasicTokenAuthentication
@@ -147,7 +146,7 @@ class AzureCredential:
             return self._credential.get_token(*scopes, **kwargs)
         except Exception as e:
             log.error('Failed to authenticate.\nMessage: {}'.format(e))
-            exit(1)
+            raise RuntimeError('Failed to authenticate.') from e
 
     # This is temporary until all SDKs we use are upgraded to Track 2
     # List of legacy users:
@@ -214,11 +213,10 @@ class Session:
                 log.error(e.message)
             else:
                 log.exception("Failed to authenticate.")
-            sys.exit(1)
+            raise RuntimeError('Failed to authenticate.') from e
 
         if self.credentials is None:
-            log.error('Failed to authenticate.')
-            sys.exit(1)
+            raise RuntimeError('Failed to authenticate.')
 
     def get_session_for_resource(self, resource):
         # Handle Microsoft Graph resource specially
