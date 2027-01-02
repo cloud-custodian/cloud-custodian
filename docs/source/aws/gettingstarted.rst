@@ -14,10 +14,10 @@ A policy specifies the following items:
 * Filters to narrow down the set of resources
 * Actions to take on the filtered set of resources
 
-For this tutorial, let's stop all EC2 instances that are tagged with
-``Custodian``. To get started, go make an EC2 instance in your `AWS console
-<https://console.aws.amazon.com/>`_, and tag it with the key ``Custodian`` (any
-value).  Also, make sure you have an access key handy.
+In the `AWS console <https://console.aws.amazon.com/>`_, create a test EC2
+instance that you can safely stop. Tag it with the key ``Custodian`` and any
+value. The policy matches every EC2 instance with this tag in the selected
+account and Region.
 
 Then, create a file named ``custodian.yml`` with this content:
 
@@ -54,13 +54,31 @@ Custodian tag filter by simply specifying the ``stop`` action:
 Run your policy
 ---------------
 
-Now, run Custodian:
+Use the AWS account and Region where you created the instance. For sign-in
+options, including IAM Identity Center, see the
+`AWS CLI authentication guide
+<https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-authentication.html>`_.
+
+If you use a named profile, add ``--profile my-profile`` to both commands
+below, replacing ``my-profile`` with your profile name.
+
+If you supply temporary AWS credentials through environment variables, set
+``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``, and ``AWS_SESSION_TOKEN``
+from the same session.
+
+First, use ``--dryrun`` to check which instances match without stopping them.
 
 .. code-block:: bash
 
-    AWS_ACCESS_KEY_ID="foo" AWS_SECRET_ACCESS_KEY="bar" custodian run --output-dir=. custodian.yml
+    custodian run --dryrun --output-dir=. custodian.yml
 
-Note: If you already have AWS credentials configured for AWS CLI or SDK access, then you may omit providing them on the command line.
+Review the instance IDs in ``my-first-policy/resources.json``. To apply the
+``stop`` action, run the policy again without ``--dryrun``.
+
+.. code-block:: bash
+
+    custodian run --output-dir=. custodian.yml
+
 If successful, you should see output similar to the following on the command line::
 
     2016-12-20 08:35:06,133: custodian.policy:INFO Running policy my-first-policy resource: ec2 region:us-east-1 c7n:0.8.21.2
@@ -69,10 +87,8 @@ If successful, you should see output similar to the following on the command lin
     2016-12-20 08:35:07,515: custodian.actions:INFO Stop 1 of 1 instances
     2016-12-20 08:35:08,188: custodian.policy:INFO policy: my-first-policy action: stop resources: 1 execution_time: 0.67
 
-You should also find a new ``my-first-policy`` directory with a log and other
-files (subsequent runs will append to the log by default rather than
-overwriting it). Lastly, you should find the instance stopping or stopped in
-your AWS console. Congratulations, and welcome to Custodian!
+Each run replaces ``my-first-policy/resources.json``. After the second run,
+check the instance state in the AWS console.
 
 
 See our extended example of a policy's structure
@@ -192,13 +208,11 @@ being generated after each run by creating Custodian Dashboards in CloudWatch.
 Troubleshooting & Tinkering
 +++++++++++++++++++++++++++
 
-If you are not using the ``us-east-1`` region, then you'll need to specify that
-as well, either on the command line or in an environment variable:
+If you pass temporary credentials to a scheduled job through environment
+variables and see ``AuthFailure``, check that the job receives
+``AWS_SESSION_TOKEN`` along with the access key ID and secret access key
+from the same unexpired session.
 
-.. code-block:: bash
-
-    --region=us-west-1
-
-.. code-block:: bash
-
-  AWS_DEFAULT_REGION=us-west-1
+If you see ``No default region set``, add ``--region us-west-1`` to
+``custodian run`` or set the ``AWS_DEFAULT_REGION`` environment variable.
+Replace ``us-west-1`` with the Region where you created the instance.
