@@ -701,20 +701,25 @@ class DiagnosticSettingsFilter(ValueFilter):
     def process(self, resources, event=None):
         futures = []
         results = []
+        error = None
         # Process each resource in a separate thread, returning all that pass filter
         with self.executor_factory(max_workers=3) as w:
             for resource_set in chunks(resources, 20):
                 futures.append(w.submit(self.process_resource_set, resource_set))
 
             for f in as_completed(futures):
-                if f.exception():
-                    self.log.warning(
-                        "Diagnostic settings filter error: %s" % f.exception())
-                    continue
+                exc = f.exception()
+                if exc is not None:
+                    self.log.error("Diagnostic settings filter error: %s", exc)
+                    if error is None:
+                        error = exc
                 else:
                     results.extend(f.result())
 
-            return results
+        if error is not None:
+            raise error
+
+        return results
 
     def process_resource_set(self, resources):
         #: :type: azure.mgmt.resource.ResourceManagementClient
