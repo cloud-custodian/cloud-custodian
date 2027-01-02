@@ -1,6 +1,8 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
 import importlib
+import importlib.util
+from pathlib import Path
 import json
 import logging
 import os
@@ -41,6 +43,35 @@ from .data import helloworld
 
 
 ROLE = "arn:aws:iam::644160558196:role/custodian-mu"
+
+
+def test_sphere11_diagnostics(monkeypatch, capsys):
+    path = (Path(__file__).resolve().parents[1] / 'tools' / 'sandbox' /
+            'c7n_sphere11' / 'c7n_sphere11' / 'handler.py')
+    spec = importlib.util.spec_from_file_location('sphere11_handler', path)
+    handler = importlib.util.module_from_spec(spec)
+    app = mock.Mock()
+    monkeypatch.setitem(sys.modules, 'app', app)
+    monkeypatch.setitem(sys.modules, 'wsgigw', mock.Mock())
+    monkeypatch.setattr(logging.root, 'level', logging.root.level)
+    botocore = logging.getLogger('botocore')
+    monkeypatch.setattr(botocore, 'level', botocore.level)
+    with patch('c7n.resources.load_resources'):
+        spec.loader.exec_module(handler)
+
+    secrets = {'AWS_ACCESS_KEY_ID': 'test-id', 'AWS_SECRET_ACCESS_KEY': 'test-key',
+               'AWS_SESSION_TOKEN': 'test-token', 'CUSTOM_SECRET': 'test-custom'}
+    for name, value in secrets.items():
+        monkeypatch.setenv(name, value)
+    timer = {'detail-type': 'Scheduled Event'}
+    assert handler.lambda_handler(timer) is app.on_timer.return_value
+    app.on_timer.assert_called_once_with(timer)
+    for event in ({'Records': [{'EventSource': 'aws:kinesis', 'data': 'private-data'}]},
+                  {'detail': 'private-data'}):
+        assert handler.lambda_handler(event) is None
+    output = capsys.readouterr()
+    for secret in (*secrets, *secrets.values(), 'private-data'):
+        assert secret not in output.out + output.err
 
 
 def test_get_exec_options():

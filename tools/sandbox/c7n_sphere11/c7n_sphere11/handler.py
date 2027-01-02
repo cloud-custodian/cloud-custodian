@@ -1,11 +1,7 @@
 # Copyright The Cloud Custodian Authors.
 # SPDX-License-Identifier: Apache-2.0
-import os
 import logging
-import pprint
-import sys
 
-from c7n.utils import format_event
 from c7n.resources import load_resources
 
 import app
@@ -19,11 +15,8 @@ load_resources()
 
 
 def debug(event, context):
-    print(sys.executable)
-    print(sys.version)
-    print(sys.path)
-    pprint.pprint(os.environ)
-    print(format_event(event))
+    # Environment variables and event payloads can contain credentials.
+    print('Sphere11 diagnostic event received')
 
 
 def lambda_handler(event, context=None):
