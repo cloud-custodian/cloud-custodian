@@ -6,6 +6,8 @@ from azure.core.exceptions import HttpResponseError
 
 from .azure_common import BaseTest, arm_template, strict_cassette
 from c7n.exceptions import PolicyValidationError
+from c7n.filters import FilterRegistry
+from c7n.filters.core import Not
 from c7n_azure.actions.diagnostic_settings import SetDiagnosticSettingsAction
 from c7n_azure.filters import DiagnosticSettingsFilter
 
@@ -248,6 +250,75 @@ class DiagnosticSettingsFilterTest(BaseTest):
                 'retention_policy': {'enabled': False, 'days': 0}
             }]
         })
+
+    def test_filter_diagnostic_settings_propagates_read_error(self):
+        """Verifies a read failure raises instead of dropping the whole chunk.
+
+        Dropping a chunk silently causes an enclosing `not:` filter to report
+        every unreadable resource in the chunk as non-compliant.
+        """
+        manager = Mock()
+        manager.get_model.return_value = Mock(id='name')
+        data = {
+            'type': 'diagnostic-settings',
+            'key': 'logs[?enabled]',
+            'value': 'not-null',
+        }
+        resources = [{'id': f'/res/{i}', 'name': f'n{i}'} for i in range(21)]
+        boom_id = '/res/5/providers/Microsoft.Insights/diagnosticSettings'
+        get_by_id = manager.get_client.return_value.resources.get_by_id
+
+        def fake_get_by_id(resource_id, api_version, cls):
+            if resource_id == boom_id:
+                raise HttpResponseError('403 reading diagnostic settings')
+            return {'value': [ALL_LOGS_SETTING]}
+
+        get_by_id.side_effect = fake_get_by_id
+        f = DiagnosticSettingsFilter(data, manager=manager)
+
+        with self.assertLogs(f.log, level='ERROR') as logs:
+            with self.assertRaises(HttpResponseError):
+                f.process(list(resources))
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn('403 reading diagnostic settings', logs.output[0])
+
+        registry = FilterRegistry('test.filters')
+        registry.register('diagnostic-settings', DiagnosticSettingsFilter)
+        not_filter = Not({'not': [data]}, registry, manager)
+        with self.assertLogs(f.log, level='ERROR'):
+            with self.assertRaises(HttpResponseError):
+                not_filter.process(list(resources))
+
+    def test_filter_diagnostic_settings_logs_all_chunk_errors(self):
+        """Verifies failures from every chunk are logged before raising."""
+        manager = Mock()
+        data = {
+            'type': 'diagnostic-settings',
+            'key': 'logs[?enabled]',
+            'value': 'not-null',
+        }
+        resources = [{'id': f'/res/{i}', 'name': f'n{i}'} for i in range(21)]
+        get_by_id = manager.get_client.return_value.resources.get_by_id
+        errors = {
+            '/res/5/providers/Microsoft.Insights/diagnosticSettings': '403 forbidden',
+            '/res/20/providers/Microsoft.Insights/diagnosticSettings': '429 throttled',
+        }
+
+        def fake_get_by_id(resource_id, api_version, cls):
+            if resource_id in errors:
+                raise HttpResponseError(errors[resource_id])
+            return {'value': [ALL_LOGS_SETTING]}
+
+        get_by_id.side_effect = fake_get_by_id
+        f = DiagnosticSettingsFilter(data, manager=manager)
+
+        with self.assertLogs(f.log, level='ERROR') as logs:
+            with self.assertRaises(HttpResponseError):
+                f.process(list(resources))
+        combined = '\n'.join(logs.output)
+        self.assertEqual(len(logs.output), 2)
+        self.assertIn('403 forbidden', combined)
+        self.assertIn('429 throttled', combined)
 
 
 class SetDiagnosticSettingsActionTest(BaseTest):
