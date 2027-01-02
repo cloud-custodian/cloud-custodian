@@ -54,13 +54,14 @@ Custodian tag filter by simply specifying the ``stop`` action:
 Run your policy
 ---------------
 
-Use the AWS account and Region where you created the instance. For sign-in
+Use the AWS account where you created the test instance. For sign-in
 options, including IAM Identity Center, see the
 `AWS CLI authentication guide
 <https://docs.aws.amazon.com/cli/latest/userguide/cli-chap-authentication.html>`_.
 
-If you use a named profile, add ``--profile my-profile`` to both commands
-below, replacing ``my-profile`` with your profile name.
+In both commands below, replace ``us-east-1`` with your test instance's
+Region. If you use a named profile, add ``--profile my-profile`` to both
+commands, replacing ``my-profile`` with your profile name.
 
 If you supply temporary AWS credentials through environment variables, set
 ``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``, and ``AWS_SESSION_TOKEN``
@@ -70,14 +71,15 @@ First, use ``--dryrun`` to check which instances match without stopping them.
 
 .. code-block:: bash
 
-    custodian run --dryrun --output-dir=. custodian.yml
+    custodian run --region us-east-1 --dryrun --output-dir=. custodian.yml
 
-Review the instance IDs in ``my-first-policy/resources.json``. To apply the
-``stop`` action, run the policy again without ``--dryrun``.
+After a successful dry run, check ``my-first-policy/resources.json``.
+Proceed only if the file lists your test instance and no others. To apply
+the ``stop`` action, remove ``--dryrun`` and keep the same Region and profile.
 
 .. code-block:: bash
 
-    custodian run --output-dir=. custodian.yml
+    custodian run --region us-east-1 --output-dir=. custodian.yml
 
 If successful, you should see output similar to the following on the command line::
 
@@ -87,8 +89,8 @@ If successful, you should see output similar to the following on the command lin
     2016-12-20 08:35:07,515: custodian.actions:INFO Stop 1 of 1 instances
     2016-12-20 08:35:08,188: custodian.policy:INFO policy: my-first-policy action: stop resources: 1 execution_time: 0.67
 
-Each run replaces ``my-first-policy/resources.json``. After the second run,
-check the instance state in the AWS console.
+Each successful run replaces ``my-first-policy/resources.json``. After the
+second run, check the instance state in the AWS console.
 
 
 See our extended example of a policy's structure
@@ -213,6 +215,7 @@ variables and see ``AuthFailure``, check that the job receives
 ``AWS_SESSION_TOKEN`` along with the access key ID and secret access key
 from the same unexpired session.
 
-If you see ``No default region set``, add ``--region us-west-1`` to
-``custodian run`` or set the ``AWS_DEFAULT_REGION`` environment variable.
-Replace ``us-west-1`` with the Region where you created the instance.
+If you omit ``--region``, Custodian uses the default Region from
+``AWS_DEFAULT_REGION`` or your AWS profile. If you see ``No default region set``
+or the wrong Region in the log, specify the instance's Region with
+``--region`` and repeat the dry run.
